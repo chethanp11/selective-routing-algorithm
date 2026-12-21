@@ -626,6 +626,163 @@ class TestCallerSuppliedComplexity(unittest.TestCase):
         self.assertTrue(any("request.complexity" in err for err in result["input_errors"]))
 
 
+class TestComplexityConfiguration(unittest.TestCase):
+    def setUp(self) -> None:
+        self.catalog = make_catalog()
+        self.request = {
+            "task": "extraction", "complexity": "medium",
+            "input_tokens": 1_000, "output_tokens": 200,
+        }
+
+    def test_malformed_maps_fail_closed_without_mutation(self) -> None:
+        malformed = [
+            None, {}, [], "bad",
+            {None: {}}, {1: {}}, {"": {}}, {"   ": {}},
+            {"medium": "bad"}, {"medium": None}, {"medium": []},
+        ]
+        malformed.extend(
+            {"medium": {"min_quality": floor}}
+            for floor in (float("nan"), float("inf"), -float("inf"), -0.01, 1.01, True, "0.8")
+        )
+        malformed.extend(
+            {"medium": {"required_capabilities": caps}}
+            for caps in ("reasoning", {"reasoning"}, ["json_mode", 1],
+                         ["json_mode", None], [""], ["  "], ("reasoning", False))
+        )
+        for requirements in malformed:
+            with self.subTest(requirements=requirements):
+                options = {"complexity_requirements": requirements}
+                before = copy.deepcopy((self.catalog, self.request, options))
+                result = route_request(self.catalog, self.request, options)
+                self.assertEqual(result["status"], "no_match")
+                self.assertIsNone(result["selected"])
+                self.assertIsNone(result["request_summary"])
+                self.assertEqual(result["candidates"], [])
+                self.assertTrue(result["input_errors"])
+                self.assertTrue(all("options.complexity_requirements" in error
+                                    for error in result["input_errors"]))
+                self.assertEqual((self.catalog, self.request, options), before)
+
+    def test_unknown_tier_fields_fail_closed(self) -> None:
+        for key in ("min_quailty", "required_capabilties", "extra", 1):
+            for tier_name in ("medium", "unused"):
+                with self.subTest(key=key, tier_name=tier_name):
+                    options = {"complexity_requirements": {"medium": {}, tier_name: {key: 0.95}}}
+                    before = copy.deepcopy(options)
+                    result = route_request(self.catalog, self.request, options)
+                    self.assertEqual(result["status"], "no_match")
+                    self.assertTrue(any("unrecognized" in error for error in result["input_errors"]))
+                    self.assertTrue(any(repr(key) in error for error in result["input_errors"]))
+                    def adapter(payload: object, decision: dict) -> None:
+                        self.fail("Unknown tier fields must not dispatch")
+                    outcome = dispatch_step(self.catalog, {m["id"]: adapter for m in self.catalog},
+                                            self.request, options=options)
+                    self.assertFalse(outcome["adapter_called"])
+                    self.assertEqual(outcome["status"], "no_match")
+                    self.assertEqual(options, before)
+
+    def test_quality_evidence_option_boolean_behavior(self) -> None:
+        request = {"task": "missing-task", "input_tokens": 100, "output_tokens": 50}
+        for required in (True, False):
+            with self.subTest(required=required):
+                result = route_request(self.catalog, request, {"require_quality_evidence": required})
+                self.assertEqual(result["status"], "no_match" if required else "selected")
+                self.assertEqual(result["input_errors"], [])
+        default = route_request(self.catalog, request)
+        self.assertEqual(default["status"], "selected")
+
+    def test_quality_evidence_option_rejects_non_booleans_without_callbacks(self) -> None:
+        def unexpected_callback(*args: object) -> None:
+            self.fail("Invalid options must not invoke callbacks")
+
+        request = {"task": "missing-task", "input_tokens": 100, "output_tokens": 50}
+        for value in (None, 0, 1, 0.0, "false", "true", [], {}):
+            with self.subTest(value=value):
+                options = {"require_quality_evidence": value}
+                before = copy.deepcopy((request, options))
+                result = route_request(self.catalog, request, options)
+                self.assertEqual(result["status"], "no_match")
+                self.assertTrue(any("require_quality_evidence" in error for error in result["input_errors"]))
+                outcome = dispatch_step(
+                    self.catalog, {m["id"]: unexpected_callback for m in self.catalog}, request,
+                    classifier=unexpected_callback, options=options,
+                )
+                self.assertEqual(outcome["status"], "no_match")
+                self.assertFalse(outcome["adapter_called"])
+                self.assertIsNone(outcome["response"])
+                self.assertEqual((request, options), before)
+
+    def test_unused_malformed_tiers_are_rejected(self) -> None:
+        for invalid in ("bad", {"min_quality": float("nan")},
+                        {"required_capabilities": ["reasoning", 42]}):
+            for complexity in ("medium", None, "unknown"):
+                with self.subTest(invalid=invalid, complexity=complexity):
+                    result = route_request(
+                        self.catalog, {**self.request, "complexity": complexity},
+                        {"complexity_requirements": {"medium": {}, "unused": invalid}},
+                    )
+                    self.assertEqual(result["status"], "no_match")
+                    self.assertTrue(any("unused" in error for error in result["input_errors"]))
+
+    def test_optional_fields_remain_optional(self) -> None:
+        for tier in ({}, {"min_quality": None, "required_capabilities": None},
+                     {"required_capabilities": []}, {"required_capabilities": ()}):
+            with self.subTest(tier=tier):
+                result = route_request(self.catalog, self.request,
+                                       {"complexity_requirements": {"medium": tier}})
+                self.assertEqual(result["status"], "selected")
+                self.assertEqual(result["selected"]["model_id"], "cheap-weak")
+                self.assertIsNone(result["request_summary"]["min_quality"])
+                self.assertEqual(result["request_summary"]["required_capabilities"], [])
+                self.assertEqual(result["input_errors"], [])
+
+    def test_quality_boundaries_and_capability_sequences(self) -> None:
+        self.catalog[0]["quality"]["extraction"] = {"score": 1.0, "margin": 0.0}
+        for floor in (0, 0.0, 1, 1.0):
+            for caps in ([" json_mode ", "json_mode"], ("json_mode",)):
+                with self.subTest(floor=floor, caps=caps):
+                    options = {"complexity_requirements": {
+                        "custom": {"min_quality": floor, "required_capabilities": caps},
+                    }}
+                    request = {**self.request, "complexity": "custom"}
+                    before = copy.deepcopy((self.catalog, request, options))
+                    result = route_request(self.catalog, request, options)
+                    self.assertEqual(result["status"], "selected")
+                    self.assertEqual(result["selected"]["model_id"], "cheap-weak")
+                    self.assertEqual(result["request_summary"]["min_quality"], floor)
+                    self.assertEqual(result["request_summary"]["required_capabilities"], ["json_mode"])
+                    self.assertEqual(result["input_errors"], [])
+                    self.assertEqual((self.catalog, request, options), before)
+
+    def test_valid_tier_combines_with_request_requirements(self) -> None:
+        result = route_request(
+            self.catalog, {**self.request, "min_quality": 0.8, "required_capabilities": ["json_mode"]},
+            {"complexity_requirements": {"medium": {
+                "min_quality": 0.9, "required_capabilities": ("reasoning",),
+            }}},
+        )
+        self.assertEqual(result["selected"]["model_id"], "strong-high")
+        self.assertEqual(result["request_summary"]["min_quality"], 0.9)
+        self.assertEqual(result["request_summary"]["required_capabilities"], ["json_mode", "reasoning"])
+
+    def test_dispatch_never_calls_adapter_for_invalid_configuration(self) -> None:
+        def unexpected_adapter(payload: object, decision: dict) -> None:
+            self.fail("Malformed complexity configuration must never call an adapter")
+
+        adapters = {model["id"]: unexpected_adapter for model in self.catalog}
+        for invalid in ("bad", {"min_quality": float("nan")},
+                        {"required_capabilities": ["json_mode", 1]}):
+            for tier_name in ("medium", "unused"):
+                with self.subTest(invalid=invalid, tier_name=tier_name):
+                    options = {"complexity_requirements": {"medium": {}, tier_name: invalid}}
+                    outcome = dispatch_step(self.catalog, adapters, self.request, options=options)
+                    self.assertEqual(outcome["status"], "no_match")
+                    self.assertFalse(outcome["adapter_called"])
+                    self.assertIsNone(outcome["response"])
+                    self.assertIsNone(outcome["model_id"])
+                    self.assertTrue(outcome["decision"]["input_errors"])
+
+
 class TestDispatchAndAdapters(unittest.TestCase):
     def _make_mock_adapters(self, calls: list[tuple[str, object, str]]) -> dict:
         def make(model_id: str):
@@ -832,6 +989,111 @@ class TestDispatchAndAdapters(unittest.TestCase):
                 {"task": "extraction", "input_tokens": 100, "output_tokens": 50},
                 classifier=exploding_classifier,
             )
+
+
+class TestClassifierValidation(unittest.TestCase):
+    def setUp(self) -> None:
+        self.request = {"task": "extraction", "input_tokens": 100, "output_tokens": 50}
+        self.catalog = make_catalog()
+        self.adapter_calls: list[str] = []
+        self.classifier_calls: list[object] = []
+
+        def adapter(payload: object, decision: dict) -> str:
+            self.adapter_calls.append(decision["selected"]["model_id"])
+            return "mock response"
+
+        self.adapters = {model["id"]: adapter for model in self.catalog}
+
+    def test_invalid_classifier_outputs_never_dispatch(self) -> None:
+        for value in (None, "", "   ", "unknown", "medium", 0, False, [], {}):
+            with self.subTest(value=value):
+                def classifier(payload: object, request: dict) -> object:
+                    self.classifier_calls.append(payload)
+                    return value
+
+                before = copy.deepcopy(self.request)
+                result = dispatch_step(
+                    self.catalog, self.adapters, self.request, classifier=classifier,
+                    options={"complexity_requirements": {"custom": {}}},
+                )
+                self.assertEqual(result["status"], "no_match")
+                self.assertFalse(result["adapter_called"])
+                self.assertIsNone(result["response"])
+                self.assertIsNone(result["model_id"])
+                self.assertEqual(result["complexity_source"], "classifier")
+                self.assertTrue(result["decision"]["input_errors"])
+                self.assertIn("classifier", result["error"])
+                self.assertEqual(self.request, before)
+        self.assertEqual(len(self.classifier_calls), 9)
+        self.assertEqual(self.adapter_calls, [])
+
+    def test_invalid_inputs_skip_classifier(self) -> None:
+        def classifier(payload: object, request: dict) -> str:
+            self.fail("Invalid inputs must not invoke classifier")
+
+        cases = [
+            (None, None), ({}, None),
+            ({**self.request, "input_tokens": -1}, None),
+            ({**self.request, "output_tokens": float("nan")}, None),
+            ({**self.request, "required_capabilities": [1]}, None),
+            (self.request, "bad"),
+            (self.request, {"default_output_growth_factor": 0}),
+            (self.request, {"complexity_requirements": {"unused": "bad"}}),
+        ]
+        for request, options in cases:
+            with self.subTest(request=request, options=options):
+                result = dispatch_step(self.catalog, self.adapters, request,
+                                       classifier=classifier, options=options)
+                self.assertEqual(result["status"], "no_match")
+                self.assertTrue(result["decision"]["input_errors"])
+                self.assertEqual(result["complexity_source"], "none")
+                self.assertFalse(result["adapter_called"])
+        self.assertEqual(self.adapter_calls, [])
+
+    def test_omitted_complexity_with_and_without_classifier(self) -> None:
+        def classifier(payload: object, request: dict) -> str:
+            self.classifier_calls.append(payload)
+            return " custom "
+
+        options = {"complexity_requirements": {"custom": {"min_quality": 0.8}}}
+        for request in (self.request, {**self.request, "complexity": None},
+                        {**self.request, "complexity": ""}):
+            with self.subTest(request=request):
+                before = copy.deepcopy((request, options))
+                plain = dispatch_step(self.catalog, self.adapters, request, options=options)
+                self.assertEqual(plain["model_id"], "cheap-weak")
+                self.assertEqual(plain["complexity_source"], "none")
+                classified = dispatch_step(self.catalog, self.adapters, request,
+                                           classifier=classifier, options=options)
+                self.assertEqual(classified["model_id"], "balanced-mid")
+                self.assertEqual(classified["complexity_source"], "classifier")
+                self.assertEqual((request, options), before)
+        self.assertEqual(len(self.classifier_calls), 3)
+
+    def test_explicit_complexity_never_invokes_classifier(self) -> None:
+        def classifier(payload: object, request: dict) -> str:
+            self.fail("Explicit complexity must take precedence")
+
+        for complexity in ("low", "high", "unknown", "   ", 1):
+            with self.subTest(complexity=complexity):
+                result = dispatch_step(self.catalog, self.adapters,
+                                       {**self.request, "complexity": complexity}, classifier=classifier)
+                self.assertEqual(result["complexity_source"], "caller")
+                self.assertEqual(result["status"], "dispatched" if complexity in ("low", "high") else "no_match")
+        self.assertEqual(self.adapter_calls, ["cheap-weak", "strong-high"])
+
+    def test_classifier_exception_propagates_once_without_adapter(self) -> None:
+        error = RuntimeError("classifier failure")
+
+        def classifier(payload: object, request: dict) -> str:
+            self.classifier_calls.append(payload)
+            raise error
+
+        with self.assertRaises(RuntimeError) as raised:
+            dispatch_step(self.catalog, self.adapters, self.request, classifier=classifier)
+        self.assertIs(raised.exception, error)
+        self.assertEqual(self.classifier_calls, [None])
+        self.assertEqual(self.adapter_calls, [])
 
 
 class TestLatencyAllowlistAndCachedPricing(unittest.TestCase):

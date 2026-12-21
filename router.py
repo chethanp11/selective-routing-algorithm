@@ -291,6 +291,42 @@ def _no_match_result(
     }
 
 
+def _validate_complexity_requirements(requirements: Any) -> list[str]:
+    """Validate every tier without normalizing or mutating caller configuration."""
+    path = "options.complexity_requirements"
+    if not isinstance(requirements, dict) or not requirements:
+        return [f"{path} must be a non-empty dict."]
+
+    errors: list[str] = []
+    for name, tier in requirements.items():
+        tier_path = f"{path}[{name!r}]"
+        if not isinstance(name, str) or not name.strip():
+            errors.append(f"{tier_path} key must be a non-empty string.")
+        if not isinstance(tier, dict):
+            errors.append(f"{tier_path} must be a dict.")
+            continue
+
+        for key in tier:
+            if key not in ("min_quality", "required_capabilities"):
+                errors.append(f"{tier_path} has unrecognized field {key!r}.")
+
+        floor = tier.get("min_quality")
+        if floor is not None and (
+            not _is_finite_number(floor) or floor < 0 or floor > 1
+        ):
+            errors.append(f"{tier_path}.min_quality must be a finite number in [0, 1] when provided.")
+
+        capabilities = tier.get("required_capabilities")
+        if capabilities is not None and (
+            not isinstance(capabilities, (list, tuple))
+            or not all(isinstance(cap, str) and cap.strip() for cap in capabilities)
+        ):
+            errors.append(
+                f"{tier_path}.required_capabilities must be a list/tuple of non-empty strings when provided."
+            )
+    return errors
+
+
 def _validate_request(
     request: Any,
     opts: dict[str, Any],
@@ -397,11 +433,11 @@ def _validate_request(
     tier_capabilities: list[str] = []
     if complexity_tier is not None:
         candidate_min = complexity_tier.get("min_quality")
-        if _is_finite_number(candidate_min):
+        if candidate_min is not None:
             tier_min_quality = float(candidate_min)
         raw_tier_caps = complexity_tier.get("required_capabilities")
-        if isinstance(raw_tier_caps, (list, tuple)):
-            tier_capabilities = [c for c in raw_tier_caps if isinstance(c, str) and c.strip()]
+        if raw_tier_caps is not None:
+            tier_capabilities = list(raw_tier_caps)
 
     if min_quality is not None and tier_min_quality is not None:
         effective_min_quality: float | None = max(float(min_quality), tier_min_quality)
@@ -854,11 +890,19 @@ def route_request(
             ["options.default_uncertainty_multiplier must be a finite number >= 0."],
         )
 
-    if not isinstance(opts["complexity_requirements"], dict) or not opts["complexity_requirements"]:
+    if not isinstance(opts["require_quality_evidence"], bool):
         return _no_match_result(
-            "Invalid options: complexity_requirements must be a non-empty dict.",
+            "Invalid options: require_quality_evidence must be a bool.",
             policy,
-            ["options.complexity_requirements must be a non-empty dict."],
+            ["options.require_quality_evidence must be a bool."],
+        )
+
+    complexity_errors = _validate_complexity_requirements(opts["complexity_requirements"])
+    if complexity_errors:
+        return _no_match_result(
+            "Invalid options: complexity_requirements is malformed.",
+            policy,
+            complexity_errors,
         )
 
     if not isinstance(catalog, (list, tuple)):
@@ -946,25 +990,42 @@ def dispatch_step(
 
     Task complexity remains explicit and caller-supplied. Only when
     ``request["complexity"]`` is omitted/empty *and* a ``classifier`` callable is
-    provided is ``classifier(payload, request)`` invoked to supply it.
+    provided is ``classifier(payload, request)`` invoked to supply it, after
+    request/options validation. Its result must be a non-empty configured tier.
 
     No implicit fallback, retry, or exception swallowing is performed:
     - ``no_match`` and ``missing_adapter`` return without calling any model.
     - Exceptions from ``classifier`` or the selected adapter propagate directly.
     """
-    effective_request = request
+    # Reuse routing validation before any potentially costly classifier callback.
+    # A valid no-match decision is not an input error: classification may still run.
+    decision = route_request(catalog, request, options=options)
     complexity_source = "none"
 
     if isinstance(request, dict):
         caller_complexity = request.get("complexity")
         if caller_complexity is not None and caller_complexity != "":
             complexity_source = "caller"
-        elif classifier is not None:
+        elif classifier is not None and not decision["input_errors"]:
+            complexity_map = (
+                options.get("complexity_requirements", DEFAULT_COMPLEXITY_REQUIREMENTS)
+                if options is not None else DEFAULT_COMPLEXITY_REQUIREMENTS
+            )
             classified = classifier(payload, request)
             complexity_source = "classifier"
-            effective_request = {**request, "complexity": classified}
-
-    decision = route_request(catalog, effective_request, options=options)
+            if (
+                not isinstance(classified, str)
+                or not classified.strip()
+                or classified.strip() not in complexity_map
+            ):
+                message = (
+                    "classifier must return a non-empty valid request.complexity tier; "
+                    f"expected one of: {', '.join(complexity_map)}."
+                )
+                decision = _no_match_result(message, decision["policy"], [message])
+            else:
+                effective_request = {**request, "complexity": classified}
+                decision = route_request(catalog, effective_request, options=options)
 
     if decision["status"] != "selected" or decision["selected"] is None:
         return {

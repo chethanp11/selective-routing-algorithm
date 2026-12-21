@@ -412,7 +412,11 @@ Mock received: Order #1234 shipped.</pre>
         <code>complexity</code> explicitly (<code>"low"</code>, <code>"medium"</code>, or
         <code>"high"</code>). Complexity is <strong>caller-supplied</strong> unless the caller
         explicitly provides a <code>classifier(payload, request)</code> callable &mdash; and even
-        then, the classifier only runs when <code>request["complexity"]</code> is omitted/empty.
+        then, the classifier only runs when <code>request["complexity"]</code> is omitted/empty
+        and request/options validation succeeds. It must return a nonempty string naming a configured
+        tier (surrounding whitespace is trimmed). Invalid, empty, or unknown outputs return
+        <code>no_match</code> with a classifier diagnostic in <code>decision["input_errors"]</code>
+        and no adapter call. Without a classifier, omitted complexity remains optional.
         Returned envelopes record <code>complexity_source</code> (<code>"caller"</code>,
         <code>"classifier"</code>, or <code>"none"</code>).
       </p>
@@ -436,6 +440,11 @@ estimated_cost         = (uncached_input_tokens * Decimal(input_price_per_1m) + 
 headroom_cost          = (uncached_input_tokens * Decimal(input_price_per_1m) + Decimal(cached_input_tokens) * cached_price + Decimal(buffered_output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
 effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_multiplier) * Decimal(margin))  # LCB
       </div>
+      <p>
+        <strong>Shared cache estimate:</strong> <code>cached_input_tokens</code> is one estimate
+        applied to all candidates, not a per-model cache lookup. Model-specific cache states can
+        differ; use <code>0</code> unless the estimate is valid across the candidates being compared.
+      </p>
       <p>
         <strong>Cached-input pricing semantics:</strong> <code>cached_input_tokens</code> is a
         subset of <code>input_tokens</code> (never double-counted; still counts toward
@@ -647,8 +656,8 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
         <ul>
           <li><code>default_output_growth_factor</code> (default <code>1.25</code>)</li>
           <li><code>default_uncertainty_multiplier</code> (default <code>1.0</code>)</li>
-          <li><code>require_quality_evidence</code> (default <code>False</code>)</li>
-          <li><code>complexity_requirements</code> (override tier mapping)</li>
+          <li><code>require_quality_evidence</code> (default <code>False</code>): must be an actual bool. Other types, including <code>None</code>, return <code>no_match</code> with <code>input_errors</code>.</li>
+          <li><code>complexity_requirements</code> (override tier mapping): the entire non-empty dict is validated, including unused tiers. Keys must be nonempty, non-whitespace strings; tiers must be dicts containing only <code>min_quality</code> and/or <code>required_capabilities</code>. Unknown keys, including typos, are rejected. Non-<code>None</code> quality floors must be finite numbers in <code>[0, 1]</code> (not booleans), and capability requirements must be lists/tuples of nonempty, non-whitespace strings. Fields may be omitted or <code>None</code>; empty capability sequences are valid. Malformed configuration returns <code>no_match</code> with <code>input_errors</code>, without calling an adapter or mutating inputs.</li>
         </ul>
       </section>
 
@@ -712,6 +721,12 @@ python3 -m unittest -v test_router.py</pre>
         </ul>
         <p>
           Retries, fallback, compression, and caching are integrator choices outside <code>router.py</code>.
+          Optionally record each attempt, including failures, with separate estimated and actual usage/cost
+          fields; unavailable actuals stay <code>None</code>, never zero or estimates. Report acceptance
+          rate, evaluation coverage, and actual-cost coverage alongside cost per accepted outcome.
+          The <a href="README.md#optional-caller-side-usage-record--paired-evaluation">synthetic caller-side usage record and paired evaluation example</a>
+          counts all attempts and leaves cost per accepted outcome unknown when actual costs are incomplete.
+          This is not built-in telemetry or evidence of savings.
         </p>
       </section>
 

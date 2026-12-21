@@ -258,7 +258,7 @@ This exact snippet is tested offline in `test_router.py` using a fake client obj
 ## Repository Contents
 
 - `router.py` — Reusable routing and dispatch module (`route_request`, `dispatch_step`, `AgentStepRouter`), helper utilities (`compute_buffered_output_tokens`, `estimate_cost`, `format_cost`), `DEFAULT_COMPLEXITY_REQUIREMENTS`, `DEFAULT_OPTIONS`, `ILLUSTRATIVE_CATALOG`, and a runnable offline mock-adapter demo.
-- `test_router.py` — Focused `unittest` suite (38 tests) covering selection, missing evidence, uncertainty margins, constraints, duplicate IDs, headroom, optional latency, allowlists, cached-input pricing, backwards compatibility, transitive tie-breaking, complexity tiers, optional classifier behavior, adapter dispatch, error propagation, offline OpenAI adapter wiring, and HTML documentation checks.
+- `test_router.py` — Focused `unittest` suite (52 tests) covering selection, missing evidence, uncertainty margins, constraints, duplicate IDs, headroom, optional latency, allowlists, cached-input pricing, backwards compatibility, transitive tie-breaking, complexity tiers, optional classifier behavior, adapter dispatch, error propagation, offline OpenAI adapter wiring, and HTML documentation checks.
 - `index.html` — Standalone static HTML documentation (no JavaScript router).
 - `README.md` — Practical setup, configuration, adapter integration, and API guide.
 
@@ -331,7 +331,7 @@ A `list` or `tuple` of model dictionaries. Every valid model `id` (whitespace-tr
 | `"medium"` | `0.78` | `()` | Standard synthesis, structured tool calls |
 | `"high"` | `0.85` | `("reasoning",)` | Planning, verification, conflict resolution |
 
-Complexity is **always explicit and caller-supplied** unless you pass a `classifier(payload, request)` callable to `dispatch_step` or `AgentStepRouter`. Even when `classifier` is provided, it is **only** invoked if `request["complexity"]` is omitted or empty (`None` / `""`). Caller-supplied values always take precedence and are never overwritten; the dispatcher does not mutate `request`, but the classifier receives the original dict and should treat it as read-only.
+Complexity is **always explicit and caller-supplied** unless you pass a `classifier(payload, request)` callable to `dispatch_step` or `AgentStepRouter`. Even when `classifier` is provided, it is **only** invoked if `request["complexity"]` is omitted or empty (`None` / `""`). Caller-supplied values always take precedence and are never overwritten; the dispatcher does not mutate `request`, but the classifier receives the original dict and should treat it as read-only. Request and options validation runs before the callback, so malformed inputs never invoke it. A configured classifier must return a nonempty string naming a configured tier (surrounding whitespace is trimmed). `None`, empty, non-string, and unknown results return `no_match` with a classifier diagnostic and no adapter call. Without a classifier, omitted complexity remains optional.
 
 ### 4. Policy Options (`options`)
 
@@ -339,8 +339,10 @@ Complexity is **always explicit and caller-supplied** unless you pass a `classif
 | --- | --- | --- |
 | `default_output_growth_factor` | `1.25` | Fallback `output_growth_factor` (`>= 1`). |
 | `default_uncertainty_multiplier` | `1.0` | Fallback `uncertainty_multiplier` (`>= 0`). |
-| `require_quality_evidence` | `False` | Require valid task quality evidence + margin even when no `min_quality` floor is set. |
+| `require_quality_evidence` | `False` | Boolean only (`True`/`False`); other types, including `None`, return `no_match`/`input_errors`. Requires valid task quality evidence + margin even when no `min_quality` floor is set. |
 | `complexity_requirements` | `DEFAULT_COMPLEXITY_REQUIREMENTS` | Non-empty dict overriding tier definitions. |
+
+The entire complexity map is validated before request processing, including unused tiers. Keys must be nonempty strings (not whitespace-only), and each tier must be a dict containing only `min_quality` and/or `required_capabilities`. Unknown keys (including typos) are rejected. Non-`None` `min_quality` values must be finite numbers in `[0, 1]` (not booleans); non-`None` `required_capabilities` must be lists/tuples of nonempty, non-whitespace strings. Both fields may be omitted or `None`; empty capability sequences are valid. Malformed configuration returns `no_match` with `input_errors`, without invoking an adapter or mutating caller inputs.
 
 ## Architecture & Dispatch Flow
 
@@ -363,13 +365,21 @@ flowchart TD
     AdapterErr["Exception propagates directly to caller"]
     Dispatched["Return status = dispatched (adapter_called = True, response, model_id, decision)"]
 
-    Caller --> HasComplexity
+    Preflight["route_request: validate inputs before classifier callback"]
+    ValidInputs{"input_errors empty?"}
+    ValidTier{"Classifier returned non-empty configured tier?"}
+    Caller --> Preflight
+    Preflight --> ValidInputs
+    ValidInputs -- "No" --> NoMatch
+    ValidInputs -- "Yes" --> HasComplexity
     HasComplexity -- "Yes" --> UseCaller
     HasComplexity -- "No" --> HasClassifier
     HasClassifier -- "Yes" --> RunClassifier
     HasClassifier -- "No" --> NoComplexity
     UseCaller --> Route
-    RunClassifier --> Route
+    RunClassifier --> ValidTier
+    ValidTier -- "No" --> NoMatch
+    ValidTier -- "Yes" --> Route
     NoComplexity --> Route
     Route --> Qualified
     Qualified -- "No" --> NoMatch
@@ -382,9 +392,9 @@ flowchart TD
 
 **Flow summary (text):**
 
-1. **Complexity source:** If the caller provides a non-empty `complexity` on a valid `request` dict, it is used directly (`complexity_source="caller"`). Otherwise, if a `classifier` callable was provided (and `request` is a dict), `classifier(payload, request)` runs once with the original request, then the returned complexity is added to a shallow copy for routing (`complexity_source="classifier"`); any exception raised by the classifier propagates directly. With neither, `complexity_source` is `"none"`.
+1. **Validation & complexity source:** Routing validation runs first; input errors return without invoking the classifier. A valid no-match result is not an input error. If the caller provides a non-empty `complexity` on a valid `request` dict, it is used directly (`complexity_source="caller"`). Otherwise, if a `classifier` callable was provided (and `request` is a dict), `classifier(payload, request)` runs once with the original request, then the returned complexity is added to a shallow copy for routing (`complexity_source="classifier"`); any exception raised by the classifier propagates directly. With neither, `complexity_source` is `"none"`.
 2. **Selection & qualification (`route_request`):** Validates `options`, `catalog` (including unique trimmed model IDs), and `request`; evaluates every model against all gates without short-circuiting; and ranks qualified models with the transitive exact `Decimal` tuple key.
-3. **No-match path:** If validation fails, no model qualifies, or a classifier returns an unknown tier, `dispatch_step` returns `status="no_match"` with `adapter_called=False`, `response=None`, and full diagnostics in `decision`. No adapter is invoked.
+3. **No-match path:** If validation fails, no model qualifies, or a classifier returns an invalid, empty, or unknown tier, `dispatch_step` returns `status="no_match"` with `adapter_called=False`, `response=None`, and full diagnostics in `decision`. No adapter is invoked.
 4. **Adapter check:** If a model is selected, `dispatch_step` checks that `adapters` is a `Mapping` with a callable registered under `model_id`. If not, it returns `status="missing_adapter"` with `adapter_called=False` and does **not** fall back to another model.
 5. **Single dispatch:** Otherwise `adapter(payload, decision)` is invoked exactly once. Any exception propagates directly to the caller (no retries or implicit fallback); a returned value is wrapped in the `status="dispatched"` envelope alongside `model_id`, `complexity_source`, and `decision`.
 
@@ -402,6 +412,8 @@ estimated_cost         = (uncached_input_tokens * Decimal(input_price_per_1m) + 
 headroom_cost          = (uncached_input_tokens * Decimal(input_price_per_1m) + Decimal(cached_input_tokens) * cached_price + Decimal(buffered_output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
 effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_multiplier) * Decimal(margin))
 ```
+
+**Shared cache estimate:** `cached_input_tokens` is one request-wide estimate applied to all candidates, not a per-model cache lookup. Model-specific cache states can differ; use `0` unless the estimate is valid across the candidates being compared.
 
 **Cached-input pricing semantics:** `cached_input_tokens` is a subset of `input_tokens`, so total billed input tokens always equal `uncached_input_tokens + cached_input_tokens == input_tokens` (never double-counted). Cache hits are never assumed: if a model omits `cached_input_price_per_1m`, all input tokens are conservatively billed at `input_price_per_1m` (`cached_pricing_applied=False`). When `cached_input_tokens == 0`, the formula reduces identically to the standard uncached calculation.
 
@@ -470,7 +482,7 @@ No implicit retries, silent exception catching, or fallback calls occur:
 
 - If a caller-supplied `adapter` raises an exception, it propagates directly.
 - If a caller-supplied `classifier` raises an exception, it propagates directly.
-- If `classifier` returns an invalid tier (not in `complexity_requirements`), `route_request` rejects it deterministically with `status="no_match"`, `adapter_called=False`, and `input_errors`.
+- If `classifier` returns an invalid, empty, or unknown tier, `dispatch_step` returns `status="no_match"`, `adapter_called=False`, and a classifier diagnostic in `decision["input_errors"]`. Malformed requests/options are rejected before invoking the classifier.
 
 ## Runnable Offline Example
 
@@ -540,7 +552,7 @@ Mock adapter call counts: {'edge-tiny': 1, 'fast-balanced': 1, 'mid-engineer': 1
 python3 -m unittest -v test_router.py
 ```
 
-Current status: **38 tests passing** (selection, missing evidence/margins, uncertainty filtering, constraints, duplicate IDs, exact `Decimal` budget/quality boundaries, headroom, optional latency limits & missing-latency exclusion, caller allowlists, cached-input pricing & conservative fallback, backwards compatibility, transitive permutation invariance, caller-supplied complexity, optional classifier, dispatch, missing adapters, exception propagation, offline OpenAI Responses API adapter wiring, and HTML documentation checks).
+Current status: **52 tests passing** (selection, missing evidence/margins, uncertainty filtering, constraints, duplicate IDs, exact `Decimal` budget/quality boundaries, headroom, optional latency limits & missing-latency exclusion, caller allowlists, cached-input pricing & conservative fallback, backwards compatibility, transitive permutation invariance, caller-supplied complexity, optional classifier, dispatch, missing adapters, exception propagation, offline OpenAI Responses API adapter wiring, and HTML documentation checks).
 
 ## Measuring Full-Route Token Economics (Paired Workloads)
 
@@ -553,6 +565,48 @@ Single-call estimated cost is only a narrow routing signal. To evaluate whether 
 - **Reviewer / human effort:** track manual review, correction, or re-run time when outputs fail acceptance criteria.
 
 Retries, escalation/fallback, prompt compression, and provider-side caching are **integrator choices** executed outside `router.py`; log them explicitly in your adapters and evaluation harness.
+
+
+### Optional Caller-Side Usage Record & Paired Evaluation
+
+This is an offline, **synthetic** illustration, not built-in telemetry. Keep one record per attempt, including failures, retries, and escalations. Estimates belong in separate fields; populate actual usage/cost only from provider metadata or reconciled billing. Unavailable actuals stay `None`, never zero or an estimate. A failed call can still incur charges.
+
+```python
+# One synthetic attempt record owned by the calling application.
+usage_record = {
+    "case_id": "A", "policy": "router", "attempt": 1, "status": "failed",
+    "estimated_input_tokens": 100, "estimated_cost_usd": 0.01,
+    "actual_uncached_input_tokens": None, "actual_cached_input_tokens": None,
+    "actual_output_tokens": None, "actual_cost_usd": None,
+}
+
+# Same paired cases and acceptance criteria for both policies.
+# Each tuple is (final outcome accepted, actual costs of ALL attempts).
+# Every cost below is synthetic; None means unavailable, not free.
+paired = {
+    "baseline": {"A": (True, [0.02]), "B": (False, [0.02])},
+    "router": {"A": (True, [None, 0.01]), "B": (False, [0.01])},
+}
+workload = {"A", "B"}
+for policy, outcomes in paired.items():
+    assert set(outcomes) == workload  # never drop failed/unroutable cases
+    accepted = sum(ok for ok, costs in outcomes.values())
+    costs = [cost for ok, attempts in outcomes.values() for cost in attempts]
+    known = [cost for cost in costs if cost is not None]
+    total_actual = sum(known) if len(known) == len(costs) else None
+    per_accepted = (
+        total_actual / accepted if total_actual is not None and accepted else None
+    )
+    print(policy, {
+        "attempts": len(costs),
+        "acceptance_rate": accepted / len(workload),
+        "evaluation_coverage": len(outcomes) / len(workload),
+        "actual_cost_coverage": len(known) / len(costs) if costs else None,
+        "cost_per_accepted_usd": per_accepted,
+    })
+```
+
+Here both acceptance rates are `0.5` and evaluation coverage is `1.0`. Baseline cost per accepted outcome is `$0.04`, including the rejected case. Router cost per accepted outcome remains unknown because one failed attempt has unknown cost (cost coverage `2/3`). No savings comparison is justified. Record unroutable cases as unaccepted outcomes with no provider attempts; separately include any classifier or other billed calls in the attempt costs.
 
 ## Related Work
 
