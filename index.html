@@ -282,10 +282,14 @@
     <header>
       <h1>Provider-Neutral Python LLM Router &amp; Dispatcher</h1>
       <p>
-        Documentation for <code>router.py</code>: a small, zero-dependency Python module for agentic
-        AI applications that selects an appropriate model per step (cheaper models for low-effort
-        tasks, stronger models for harder steps) and dispatches the call to a caller-supplied
-        adapter callable.
+        Choose which AI model should handle each step in your application. You supply models,
+        prices, task-quality estimates, and requirements. <code>router.py</code> filters out
+        models that do not qualify, then selects the one with the lowest estimated cost.
+        It can also call a function you provide (an <strong>adapter</strong>) to run that model.
+      </p>
+      <p>
+        It does not generate answers or judge prompt difficulty on its own. Try it offline
+        with local mock functions: no installation, API key, or network access needed.
       </p>
       <div class="pill-row">
         <span class="pill accent">Implementation: <code>router.py</code></span>
@@ -296,12 +300,84 @@
     </header>
 
     <div class="notice" role="note">
-      <strong>Illustrative Example Data:</strong> All model identifiers, prices, context limits,
+      <strong>Illustrative Example Data:</strong> All model identifiers, prices, latency estimates, context limits,
       capabilities, and quality evidence in <code>ILLUSTRATIVE_CATALOG</code> inside
       <code>router.py</code> are synthetic placeholders created to demonstrate the routing policy.
       They are not live provider pricing or verified benchmark scores, and this repository makes no
-      claim of measured cost savings or verified novelty.
+      claim of measured cost savings or verified novelty. Estimates are not enforced spending or latency limits; savings and answer quality are not guaranteed.
     </div>
+
+    <section class="card" id="quick-start">
+      <h2>Quick Start (Offline)</h2>
+      <p>From the repository root, with Python 3.10+ and no third-party packages:</p>
+      <pre>python3 router.py
+python3 -m unittest -v test_router.py</pre>
+      <p>The demo prints selected models, estimated costs, and exclusion reasons using local mocks.
+        The second command runs the offline tests. Neither needs credentials.</p>
+    </section>
+
+    <section class="card" id="small-example">
+      <h2>Small Working Example</h2>
+      <p>Save as <code>example.py</code> beside <code>router.py</code>, then run
+        <code>python3 example.py</code>. This echoes input locally, not through an AI service.</p>
+      <pre>from router import AgentStepRouter, ILLUSTRATIVE_CATALOG
+
+
+def mock_adapter(payload: str, decision: dict) -&gt; str:
+    # Echo the input locally; this is not a model call or real extraction.
+    return f"Mock received: {payload}"
+
+
+router = AgentStepRouter(
+    ILLUSTRATIVE_CATALOG,  # synthetic models, prices, and quality scores
+    adapters={model["id"]: mock_adapter for model in ILLUSTRATIVE_CATALOG},
+)
+outcome = router.run_step(
+    {
+        "task": "extraction",
+        "complexity": "low",
+        "input_tokens": 1_000,
+        "output_tokens": 200,
+    },
+    payload="Order #1234 shipped.",
+)
+print(outcome["status"], outcome["model_id"])
+print(outcome["response"])</pre>
+      <p>Expected output:</p>
+      <pre>dispatched edge-tiny
+Mock received: Order #1234 shipped.</pre>
+      <ul>
+        <li><strong>Catalog:</strong> models and estimates used to compare them.</li>
+        <li><strong>Request:</strong> task, caller-supplied difficulty, and estimated token counts. Counts are not calculated from the payload.</li>
+        <li><strong>Payload:</strong> the actual input passed unchanged to the adapter.</li>
+        <li><strong>Outcome:</strong> status, selected model, response, and selection diagnostics.</li>
+      </ul>
+      <p>If no model qualifies, <code>no_match</code> means no adapter runs.
+        A selected model without an adapter returns <code>missing_adapter</code>, with no fallback.
+        Adapter exceptions propagate to your application.</p>
+    </section>
+
+    <section class="card" id="integration">
+      <h2>Connect Real Models</h2>
+      <ol>
+        <li>Replace synthetic catalog data with your model IDs, verified prices and limits, and measured task-quality evidence.</li>
+        <li>Register each model ID with an <code>adapter(payload, decision) -&gt; response</code> callable wrapping your SDK or HTTP client. Your application owns credentials.</li>
+        <li>Configure provider features, output limits, timeouts, and any retry policy yourself. Capability tags only filter selection; they do not enable features such as JSON output.</li>
+        <li>Handle unsuccessful statuses and adapter exceptions; no implicit retry or fallback is provided.</li>
+      </ol>
+      <p>For selection only, use <code>router.route(request)</code> or <code>route_request(catalog, request)</code>.
+        See the <a href="README.md#integrating-caller-supplied-real-model-adapters">README integration templates</a>,
+        including optional OpenAI Responses API wiring tested with a fake client. Real adapters can make network calls.</p>
+    </section>
+
+    <nav class="card" aria-label="Documentation sections">
+      <strong>Reference:</strong>
+      <a href="#limitations">Limitations</a> &middot;
+      <a href="#dispatch">Dispatch API</a> &middot;
+      <a href="#inputs">Input fields</a> &middot;
+      <a href="#policy">Policy and ranking</a> &middot;
+      <a href="README.md#architecture--dispatch-flow">Dispatch diagram in README</a>
+    </nav>
 
     <section class="card">
       <h2>Overview &amp; Repository Contents</h2>
@@ -325,11 +401,10 @@
           handling, adapter dispatch, error propagation, and HTML documentation checks.
         </li>
         <li>
-          <code>index.html</code> &mdash; this standalone, self-contained HTML documentation page.
+          <code>index.html</code> &mdash; this static HTML documentation page (no scripts or external assets).
         </li>
         <li>
-          <code>README.md</code> &mdash; practical setup, configuration, adapter integration, and
-          API guide mirroring this document.
+          <code>README.md</code> &mdash; quick start, dispatch diagram, integration templates, and full API reference.
         </li>
       </ul>
       <p>
@@ -343,22 +418,31 @@
       </p>
     </section>
 
-    <section class="card">
+    <section class="card" id="policy">
       <h2>Policy Formula &amp; Deterministic Selection</h2>
       <p>
-        The policy (<code>lcb-headroom-min-cost v1.2.0</code>) qualifies models strictly before
+        The policy (<code>lcb-headroom-min-cost v1.3.0</code>) qualifies models strictly before
         ranking them with a transitive, exact-arithmetic sort key. It collects <em>every</em> failed
         check per model and returns <code>status="no_match"</code> with <code>selected=None</code>
         rather than silently relaxing constraints or substituting missing evidence.
       </p>
       <div class="formula-block">
+uncached_input_tokens  = Decimal(input_tokens) - Decimal(cached_input_tokens)   # cached &lt;= input
+cached_price           = Decimal(cached_input_price_per_1m) if provided else Decimal(input_price_per_1m)
 buffered_output_tokens = ceil(Decimal(output_tokens) * Decimal(output_growth_factor))
 effective_min_quality  = max(request.min_quality, complexity_tier.min_quality)  # when either is set
 effective_capabilities = union(request.required_capabilities, complexity_tier.required_capabilities)
-estimated_cost         = (Decimal(input_tokens) * Decimal(input_price_per_1m) + Decimal(output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
-headroom_cost          = (Decimal(input_tokens) * Decimal(input_price_per_1m) + Decimal(buffered_output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
+estimated_cost         = (uncached_input_tokens * Decimal(input_price_per_1m) + Decimal(cached_input_tokens) * cached_price + Decimal(output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
+headroom_cost          = (uncached_input_tokens * Decimal(input_price_per_1m) + Decimal(cached_input_tokens) * cached_price + Decimal(buffered_output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
 effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_multiplier) * Decimal(margin))  # LCB
       </div>
+      <p>
+        <strong>Cached-input pricing semantics:</strong> <code>cached_input_tokens</code> is a
+        subset of <code>input_tokens</code> (never double-counted; still counts toward
+        <code>context_limit</code>). Cache hits are never assumed: if a model omits
+        <code>cached_input_price_per_1m</code>, all input tokens are billed conservatively at
+        <code>input_price_per_1m</code> (<code>cached_pricing_applied=False</code>).
+      </p>
 
       <h3>Default Complexity Tiers (<code>DEFAULT_COMPLEXITY_REQUIREMENTS</code>)</h3>
       <div class="table-wrap">
@@ -396,7 +480,9 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
 
       <h3>Qualification Gates (all failures recorded)</h3>
       <ol>
-        <li><strong>Catalog validity &amp; enabled state</strong>: unique non-empty string <code>id</code> across the catalog (duplicate IDs &mdash; including whitespace-trimmed collisions &mdash; are rejected deterministically with <code>status="no_match"</code> and <code>input_errors</code>), finite non-negative prices (rejects booleans), positive <code>context_limit</code>, optional positive <code>max_output_tokens</code>, optional <code>supported_complexities</code>, and <code>enabled is not False</code>.</li>
+        <li><strong>Catalog validity &amp; enabled state</strong>: unique non-empty string <code>id</code> across the catalog (duplicate IDs &mdash; including whitespace-trimmed collisions &mdash; are rejected deterministically with <code>status="no_match"</code> and <code>input_errors</code>), finite non-negative prices (including optional <code>cached_input_price_per_1m</code>; rejects booleans), optional non-negative <code>estimated_latency_ms</code>, positive <code>context_limit</code>, optional positive <code>max_output_tokens</code>, optional <code>supported_complexities</code>, and <code>enabled is not False</code>.</li>
+        <li><strong>Caller-supplied allowlist</strong>: when <code>request["allowed_model_ids"]</code> is provided (not <code>None</code>), only listed IDs are eligible (<code>not_in_allowlist</code> otherwise; <code>[]</code> permits zero models). This is an explicit caller policy hook, not automatic governance.</li>
+        <li><strong>Latency limit</strong>: when <code>request["max_latency_ms"]</code> is provided, models missing <code>estimated_latency_ms</code> fail closed (<code>missing_latency_estimate</code>) and models above the limit fail (<code>latency_limit_exceeded</code>). Omitting <code>max_latency_ms</code> preserves legacy behavior.</li>
         <li><strong>Complexity eligibility</strong>: when <code>request["complexity"]</code> is supplied and a model defines <code>supported_complexities</code>, the tier must be listed (otherwise excluded with <code>complexity_not_supported</code>).</li>
         <li><strong>Capabilities</strong>: every tag in <code>effective_capabilities</code> must be present in <code>model["capabilities"]</code>.</li>
         <li><strong>Context &amp; output headroom</strong>: both baseline and buffered totals must fit within <code>context_limit</code> (and within <code>max_output_tokens</code> when provided).</li>
@@ -419,11 +505,11 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
       </ol>
     </section>
 
-    <section class="card">
+    <section class="card" id="dispatch">
       <h2>Dispatch API &amp; Guarantees</h2>
       <p>
         Use <code>dispatch_step(catalog, adapters, request, *, payload=None, classifier=None, options=None)</code>
-        or the thin <code>AgentStepRouter(catalog, adapters, classifier=None, options=None)</code>
+        or the thin <code>AgentStepRouter(catalog, adapters, *, classifier=None, options=None)</code>
         wrapper to both select a model and invoke its registered adapter callable
         <code>adapter(payload, decision)</code>.
       </p>
@@ -502,6 +588,14 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
               <td><code>adapter_called=False</code>; <code>fast-balanced</code> hit <code>budget_headroom_exceeded</code></td>
             </tr>
             <tr>
+              <td>Latency cap + allowlist + cached input (<code>20k</code> in, <code>16k</code> cached, <code>max_latency_ms=2500</code>)</td>
+              <td><span class="badge ok">dispatched: long-reader</span></td>
+              <td class="num">$0.008400</td>
+              <td class="num">$0.008800</td>
+              <td class="num">0.890</td>
+              <td><code>unverified-beta</code> failed <code>missing_latency_estimate</code>; others <code>not_in_allowlist</code></td>
+            </tr>
+            <tr>
               <td>Missing adapter (only <code>edge-tiny</code> registered, <code>complexity="high"</code>)</td>
               <td><span class="badge err">missing_adapter</span></td>
               <td class="num">&mdash;</td>
@@ -514,19 +608,21 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
       </div>
       <p>
         Final mock adapter call counts printed by the demo:
-        <code>{'edge-tiny': 1, 'fast-balanced': 1, 'mid-engineer': 1}</code>.
+        <code>{'edge-tiny': 1, 'fast-balanced': 1, 'mid-engineer': 1, 'long-reader': 1}</code>.
       </p>
     </section>
 
     <div class="two-col">
-      <section class="card">
+      <section class="card" id="inputs">
         <h2>Input Schema</h2>
         <h3>Model dict (in <code>catalog</code>)</h3>
         <ul>
           <li><code>id</code> (str, required, unique): provider-neutral identifier (trimmed duplicates fail closed).</li>
           <li><code>provider</code> (str, optional): display label only.</li>
           <li><code>input_price_per_1m</code>, <code>output_price_per_1m</code> (number &ge; 0).</li>
-          <li><code>context_limit</code> (number &gt; 0): total prompt + completion limit.</li>
+          <li><code>cached_input_price_per_1m</code> (number &ge; 0, optional): falls back conservatively to <code>input_price_per_1m</code> when omitted.</li>
+          <li><code>estimated_latency_ms</code> (number &ge; 0, optional): milliseconds; required only when <code>max_latency_ms</code> is set.</li>
+          <li><code>context_limit</code> (number &gt; 0): total prompt (including cached) + completion limit.</li>
           <li><code>max_output_tokens</code> (number &gt; 0, optional).</li>
           <li><code>capabilities</code> (list[str], optional).</li>
           <li><code>supported_complexities</code> (list[str], optional): omit to allow any tier subject to quality/capability checks.</li>
@@ -538,8 +634,11 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
           <li><code>task</code> (str, optional): lookup key inside <code>model["quality"]</code>.</li>
           <li><code>complexity</code> (str, optional): caller-supplied <code>"low" | "medium" | "high"</code>.</li>
           <li><code>input_tokens</code>, <code>output_tokens</code> (number &ge; 0).</li>
+          <li><code>cached_input_tokens</code> (number &ge; 0, optional, default <code>0</code>): subset of <code>input_tokens</code> (must be &le; <code>input_tokens</code>).</li>
           <li><code>output_growth_factor</code> (number &ge; 1, optional, default <code>1.25</code>).</li>
           <li><code>max_cost</code> (number &ge; 0, optional).</li>
+          <li><code>max_latency_ms</code> (number &ge; 0, optional): milliseconds.</li>
+          <li><code>allowed_model_ids</code> (list[str], optional): explicit caller allowlist (<code>[]</code> permits zero models).</li>
           <li><code>min_quality</code> (number in <code>[0, 1]</code>, optional).</li>
           <li><code>uncertainty_multiplier</code> (number &ge; 0, optional, default <code>1.0</code>).</li>
           <li><code>required_capabilities</code> (list[str], optional).</li>
@@ -554,7 +653,7 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
       </section>
 
       <section class="card">
-        <h2>Accurate Python Usage Example</h2>
+        <h2>Additional Example: A High-Complexity Step</h2>
         <p>Import directly from <code>router.py</code> with zero external dependencies:</p>
         <pre>from router import AgentStepRouter, ILLUSTRATIVE_CATALOG, format_cost
 
@@ -599,41 +698,62 @@ python3 -m unittest -v test_router.py</pre>
 
     <div class="two-col">
       <section class="card">
-        <h2>Limitations &amp; Non-Claims</h2>
+        <h2>Measuring Full-Route Economics</h2>
+        <p>
+          Compare routing policies against a fixed baseline on the <strong>same paired workload</strong>
+          rather than judging by cheapest single-call price:
+        </p>
         <ul>
-          <li><strong>Illustrative data only:</strong> bundled catalog prices, limits, and quality records are synthetic examples.</li>
-          <li><strong>Caller-supplied complexity:</strong> this module does not inspect prompts or infer task difficulty on its own. An optional <code>classifier(payload, request)</code> callback is only invoked when the caller omits <code>complexity</code>.</li>
-          <li><strong>No built-in provider SDKs, retries, or fallbacks:</strong> callers supply adapter callables, credentials, timeout handling, retry policy, and fallback orchestration outside this module.</li>
-          <li><strong>Estimates, not enforced spend caps:</strong> <code>input_tokens</code> and <code>output_tokens</code> are caller-supplied estimates, and <code>max_cost</code> is checked only against estimated baseline and headroom costs &mdash; it is <strong>not</strong> an enforced provider-side output or spend cap. Actual usage and billing can differ; the integrator must enforce hard limits in its adapter or provider settings as appropriate.</li>
-          <li><strong>Capabilities filter only:</strong> declared capability tags (such as <code>"json_mode"</code>) only filter model selection and do <strong>not</strong> automatically activate provider features; adapters must configure them explicitly in the provider request.</li>
-          <li><strong>Unmodeled operational factors:</strong> latency, rate limits, prompt caching, batch discounts, streaming, retries, tool loops, and privacy/residency policies are out of scope.</li>
-          <li><strong>Simple linear penalty:</strong> <code>score - k * margin</code> is a transparent heuristic, not a statistical guarantee unless supplied margins are calibrated for the target workload.</li>
-          <li><strong>No novelty or savings claims:</strong> no empirical benchmarks or measured production savings are claimed.</li>
+          <li><strong>Cost per accepted result:</strong> total billed cost across all attempts divided by accepted outputs.</li>
+          <li><strong>Actual provider usage:</strong> uncached input, cached input (hits/writes), and output tokens from provider responses.</li>
+          <li><strong>Retries &amp; escalations:</strong> every failed attempt, retry, schema repair, or escalation call.</li>
+          <li><strong>Elapsed wall-clock latency:</strong> end-to-end step/task time, not just static <code>estimated_latency_ms</code>.</li>
+          <li><strong>Reviewer effort:</strong> manual review, correction, or re-run time.</li>
         </ul>
+        <p>
+          Retries, fallback, compression, and caching are integrator choices outside <code>router.py</code>.
+        </p>
       </section>
 
-      <section class="card">
-        <h2>Related Work</h2>
+      <section class="card" id="limitations">
+        <h2>Limitations &amp; Non-Claims</h2>
         <ul>
-          <li>
-            <strong>RouteLLM</strong> &mdash;
-            <a href="https://arxiv.org/abs/2406.18665" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2406.18665</a>.
-            Prior work on learned LLM routing between stronger and weaker models, cited here for
-            context. This prototype uses a simpler static rule-and-evidence policy with no learned
-            router or comparative evaluation against RouteLLM.
-          </li>
-          <li>
-            <strong>UCCI</strong> &mdash;
-            <a href="https://arxiv.org/abs/2605.18796" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2605.18796</a>.
-            Referenced as related work in this area. No claims of verified novelty, replication, or
-            measured improvement relative to UCCI are made.
-          </li>
+          <li><strong>Illustrative data only:</strong> bundled prices, latency estimates, limits, and quality records are synthetic examples.</li>
+          <li><strong>Caller-supplied complexity:</strong> this module does not inspect prompts or infer task difficulty on its own. An optional <code>classifier(payload, request)</code> callback is only invoked when the caller omits <code>complexity</code>.</li>
+          <li><strong>Estimates, not enforced limits or guarantees:</strong> token counts and <code>estimated_latency_ms</code> are caller-supplied estimates; <code>max_cost</code> and <code>max_latency_ms</code> filter only against those estimates and are <strong>not</strong> enforced provider-side spend, output, or SLA caps. Actual usage, billing, and elapsed latency can differ; enforce hard limits in your adapter or provider settings.</li>
+          <li><strong>Allowlist is not automatic governance:</strong> <code>allowed_model_ids</code> is an explicit caller policy hook, not automated PII or criticality classification.</li>
+          <li><strong>Capabilities filter only:</strong> declared capability tags (such as <code>"json_mode"</code>) only filter model selection and do <strong>not</strong> automatically activate provider features; adapters must configure them explicitly in the provider request.</li>
+          <li><strong>No built-in SDKs, retries, fallbacks, compression, or caching:</strong> callers supply adapter callables, credentials, timeouts, retries, compression, and caching outside this module.</li>
+          <li><strong>Unmodeled operational factors:</strong> rate limits, cache write surcharges, batch discounts, streaming, tool loops, and privacy/data-residency enforcement are out of scope.</li>
+          <li><strong>Simple linear heuristic:</strong> <code>score - k * margin</code> is a transparent heuristic, not a statistical guarantee unless supplied margins are calibrated for the target workload.</li>
+          <li><strong>No novelty, correctness, savings, or optimality claims:</strong> no empirical benchmarks, measured savings, or global optimality guarantees are claimed.</li>
         </ul>
       </section>
     </div>
 
+    <div class="spacer"></div>
+
+    <section class="card">
+      <h2>Related Work</h2>
+      <ul>
+        <li>
+          <strong>RouteLLM</strong> &mdash;
+          <a href="https://arxiv.org/abs/2406.18665" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2406.18665</a>.
+          Prior work on learned LLM routing between stronger and weaker models, cited here for
+          context. This prototype uses a simpler static rule-and-evidence policy with no learned
+          router or comparative evaluation against RouteLLM.
+        </li>
+        <li>
+          <strong>UCCI</strong> &mdash;
+          <a href="https://arxiv.org/abs/2605.18796" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2605.18796</a>.
+          Referenced as related work in this area. No claims of verified novelty, replication, or
+          measured improvement relative to UCCI are made.
+        </li>
+      </ul>
+    </section>
+
     <footer>
-      <span>Policy: <code>lcb-headroom-min-cost v1.2.0</code></span>
+      <span>Policy: <code>lcb-headroom-min-cost v1.3.0</code></span>
       <span>Standalone documentation for <code>router.py</code> &middot; No JavaScript</span>
     </footer>
   </div>

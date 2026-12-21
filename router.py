@@ -33,7 +33,7 @@ import math
 from typing import Any
 
 POLICY_NAME = "lcb-headroom-min-cost"
-POLICY_VERSION = "1.2.0"
+POLICY_VERSION = "1.3.0"
 
 DEFAULT_COMPLEXITY_REQUIREMENTS: dict[str, dict[str, Any]] = {
     "low": {"min_quality": 0.70, "required_capabilities": ()},
@@ -54,7 +54,9 @@ ILLUSTRATIVE_CATALOG: list[dict[str, Any]] = [
         "id": "edge-tiny",
         "provider": "illustrative-a",
         "input_price_per_1m": 0.08,
+        "cached_input_price_per_1m": 0.04,
         "output_price_per_1m": 0.24,
+        "estimated_latency_ms": 350,
         "context_limit": 16_000,
         "max_output_tokens": 4_096,
         "capabilities": ["json_mode"],
@@ -70,7 +72,9 @@ ILLUSTRATIVE_CATALOG: list[dict[str, Any]] = [
         "id": "noisy-bargain",
         "provider": "illustrative-c",
         "input_price_per_1m": 0.18,
+        # cached_input_price_per_1m intentionally omitted (falls back conservatively to input price).
         "output_price_per_1m": 0.75,
+        "estimated_latency_ms": 500,
         "context_limit": 32_000,
         "max_output_tokens": 4_096,
         "capabilities": ["json_mode", "tool_calling"],
@@ -86,7 +90,9 @@ ILLUSTRATIVE_CATALOG: list[dict[str, Any]] = [
         "id": "fast-balanced",
         "provider": "illustrative-b",
         "input_price_per_1m": 0.25,
+        "cached_input_price_per_1m": 0.10,
         "output_price_per_1m": 1.00,
+        "estimated_latency_ms": 700,
         "context_limit": 64_000,
         "max_output_tokens": 8_192,
         "capabilities": ["json_mode", "tool_calling"],
@@ -102,7 +108,9 @@ ILLUSTRATIVE_CATALOG: list[dict[str, Any]] = [
         "id": "long-reader",
         "provider": "illustrative-d",
         "input_price_per_1m": 0.90,
+        "cached_input_price_per_1m": 0.20,
         "output_price_per_1m": 3.20,
+        "estimated_latency_ms": 2_400,
         "context_limit": 500_000,
         "max_output_tokens": 16_384,
         "capabilities": ["json_mode", "long_context", "vision"],
@@ -118,7 +126,9 @@ ILLUSTRATIVE_CATALOG: list[dict[str, Any]] = [
         "id": "mid-engineer",
         "provider": "illustrative-a",
         "input_price_per_1m": 1.20,
+        "cached_input_price_per_1m": 0.30,
         "output_price_per_1m": 4.80,
+        "estimated_latency_ms": 1_800,
         "context_limit": 128_000,
         "max_output_tokens": 16_384,
         "capabilities": ["json_mode", "tool_calling", "vision", "reasoning"],
@@ -134,7 +144,9 @@ ILLUSTRATIVE_CATALOG: list[dict[str, Any]] = [
         "id": "frontier-max",
         "provider": "illustrative-b",
         "input_price_per_1m": 4.00,
+        "cached_input_price_per_1m": 1.00,
         "output_price_per_1m": 16.00,
+        "estimated_latency_ms": 4_200,
         "context_limit": 200_000,
         "max_output_tokens": 32_768,
         "capabilities": [
@@ -157,6 +169,7 @@ ILLUSTRATIVE_CATALOG: list[dict[str, Any]] = [
         "provider": "illustrative-c",
         "input_price_per_1m": 0.10,
         "output_price_per_1m": 0.30,
+        # estimated_latency_ms intentionally omitted to demonstrate fail-closed latency checks.
         "context_limit": 128_000,
         "max_output_tokens": 8_192,
         "capabilities": ["json_mode", "tool_calling", "reasoning"],
@@ -202,9 +215,22 @@ def _exact_cost(
     output_tokens: int | float,
     input_price_per_1m: int | float,
     output_price_per_1m: int | float,
+    *,
+    cached_input_tokens: int | float = 0,
+    cached_input_price_per_1m: int | float | None = None,
 ) -> Decimal:
+    input_dec = _to_decimal(input_tokens)
+    cached_dec = _to_decimal(cached_input_tokens)
+    uncached_dec = input_dec - cached_dec
+    in_price = _to_decimal(input_price_per_1m)
+    cached_price = (
+        _to_decimal(cached_input_price_per_1m)
+        if cached_input_price_per_1m is not None
+        else in_price
+    )
     return (
-        _to_decimal(input_tokens) * _to_decimal(input_price_per_1m)
+        uncached_dec * in_price
+        + cached_dec * cached_price
         + _to_decimal(output_tokens) * _to_decimal(output_price_per_1m)
     ) / _ONE_MILLION
 
@@ -214,9 +240,26 @@ def estimate_cost(
     output_tokens: int | float,
     input_price_per_1m: int | float,
     output_price_per_1m: int | float,
+    *,
+    cached_input_tokens: int | float = 0,
+    cached_input_price_per_1m: int | float | None = None,
 ) -> float:
-    """Estimate request cost from token counts and per-1M-token prices."""
-    return float(_exact_cost(input_tokens, output_tokens, input_price_per_1m, output_price_per_1m))
+    """Estimate request cost from token counts and per-1M-token prices.
+
+    ``cached_input_tokens`` is treated as a subset of ``input_tokens`` (never
+    double-counted). If ``cached_input_price_per_1m`` is omitted, cached input
+    tokens are conservatively billed at ``input_price_per_1m``.
+    """
+    return float(
+        _exact_cost(
+            input_tokens,
+            output_tokens,
+            input_price_per_1m,
+            output_price_per_1m,
+            cached_input_tokens=cached_input_tokens,
+            cached_input_price_per_1m=cached_input_price_per_1m,
+        )
+    )
 
 
 def format_cost(cost: float | None) -> str:
@@ -262,6 +305,33 @@ def _validate_request(
         errors.append("request.input_tokens must be a finite number >= 0.")
     if not _is_finite_number(output_tokens) or output_tokens < 0:
         errors.append("request.output_tokens must be a finite number >= 0.")
+
+    raw_cached_input = request.get("cached_input_tokens")
+    cached_input_tokens: int | float = 0 if raw_cached_input is None else raw_cached_input
+    if not _is_finite_number(cached_input_tokens) or cached_input_tokens < 0:
+        errors.append("request.cached_input_tokens must be a finite number >= 0 when provided.")
+    elif (
+        _is_finite_number(input_tokens)
+        and input_tokens >= 0
+        and _to_decimal(cached_input_tokens) > _to_decimal(input_tokens)
+    ):
+        errors.append("request.cached_input_tokens must be <= request.input_tokens.")
+
+    max_latency_ms = request.get("max_latency_ms")
+    if max_latency_ms is not None and (not _is_finite_number(max_latency_ms) or max_latency_ms < 0):
+        errors.append("request.max_latency_ms must be a finite number >= 0 when provided.")
+
+    raw_allowed_ids = request.get("allowed_model_ids")
+    allowed_model_ids: list[str] | None
+    if raw_allowed_ids is None:
+        allowed_model_ids = None
+    elif isinstance(raw_allowed_ids, (list, tuple)) and all(
+        isinstance(model_id, str) and model_id.strip() for model_id in raw_allowed_ids
+    ):
+        allowed_model_ids = _dedupe_strings(raw_allowed_ids)
+    else:
+        allowed_model_ids = None
+        errors.append("request.allowed_model_ids must be a list/tuple of non-empty strings when provided.")
 
     output_growth_factor = request.get("output_growth_factor")
     if output_growth_factor is None:
@@ -341,17 +411,24 @@ def _validate_request(
         effective_min_quality = tier_min_quality
 
     buffered_output_tokens = compute_buffered_output_tokens(output_tokens, output_growth_factor)
+    uncached_input_tokens = float(_to_decimal(input_tokens) - _to_decimal(cached_input_tokens))
 
     return [], {
         "task": task,
         "complexity": complexity,
         "input_tokens": input_tokens,
+        "cached_input_tokens": cached_input_tokens,
+        "uncached_input_tokens": (
+            int(uncached_input_tokens) if uncached_input_tokens.is_integer() else uncached_input_tokens
+        ),
         "output_tokens": output_tokens,
         "output_growth_factor": output_growth_factor,
         "buffered_output_tokens": buffered_output_tokens,
         "total_tokens": input_tokens + output_tokens,
         "headroom_total_tokens": input_tokens + buffered_output_tokens,
         "max_cost": max_cost,
+        "max_latency_ms": max_latency_ms,
+        "allowed_model_ids": allowed_model_ids,
         "requested_min_quality": min_quality,
         "complexity_min_quality": tier_min_quality,
         "min_quality": effective_min_quality,
@@ -378,6 +455,18 @@ def _validate_model_spec(model: Any) -> list[str]:
     output_price = model.get("output_price_per_1m")
     if not _is_finite_number(output_price) or output_price < 0:
         issues.append("output_price_per_1m must be a finite number >= 0")
+
+    cached_input_price = model.get("cached_input_price_per_1m")
+    if cached_input_price is not None and (
+        not _is_finite_number(cached_input_price) or cached_input_price < 0
+    ):
+        issues.append("cached_input_price_per_1m must be a finite number >= 0 when provided")
+
+    estimated_latency_ms = model.get("estimated_latency_ms")
+    if estimated_latency_ms is not None and (
+        not _is_finite_number(estimated_latency_ms) or estimated_latency_ms < 0
+    ):
+        issues.append("estimated_latency_ms must be a finite number >= 0 when provided")
 
     context_limit = model.get("context_limit")
     if not _is_finite_number(context_limit) or context_limit <= 0:
@@ -437,6 +526,8 @@ def _evaluate_model(
                 "model_id": model_id,
                 "estimated_cost": None,
                 "headroom_cost": None,
+                "cached_pricing_applied": False,
+                "estimated_latency_ms": None,
                 "quality_score": None,
                 "quality_margin": None,
                 "effective_quality": None,
@@ -455,6 +546,45 @@ def _evaluate_model(
                 "detail": "Model is marked enabled=False in the catalog.",
             }
         )
+
+    allowed_model_ids = req["allowed_model_ids"]
+    if allowed_model_ids is not None and model_id.strip() not in set(allowed_model_ids):
+        exclusions.append(
+            {
+                "code": "not_in_allowlist",
+                "label": "Model not in allowlist",
+                "detail": (
+                    f'Model "{model_id}" is not in caller-supplied '
+                    f"allowed_model_ids [{', '.join(allowed_model_ids)}]."
+                ),
+            }
+        )
+
+    estimated_latency_ms = model.get("estimated_latency_ms")
+    max_latency_ms = req["max_latency_ms"]
+    if max_latency_ms is not None:
+        if estimated_latency_ms is None:
+            exclusions.append(
+                {
+                    "code": "missing_latency_estimate",
+                    "label": "Missing latency estimate",
+                    "detail": (
+                        f"max_latency_ms {max_latency_ms} ms requested, "
+                        "but model omits estimated_latency_ms."
+                    ),
+                }
+            )
+        elif _to_decimal(estimated_latency_ms) > _to_decimal(max_latency_ms):
+            exclusions.append(
+                {
+                    "code": "latency_limit_exceeded",
+                    "label": "Latency limit exceeded",
+                    "detail": (
+                        f"Estimated latency {estimated_latency_ms} ms exceeds "
+                        f"max_latency_ms {max_latency_ms} ms."
+                    ),
+                }
+            )
 
     supported_complexities = model.get("supported_complexities")
     if (
@@ -603,17 +733,25 @@ def _evaluate_model(
                 }
             )
 
+    cached_input_tokens = req["cached_input_tokens"]
+    cached_input_price = model.get("cached_input_price_per_1m")
+    cached_pricing_applied = cached_input_tokens > 0 and cached_input_price is not None
+
     estimated_cost_exact = _exact_cost(
         req["input_tokens"],
         req["output_tokens"],
         model["input_price_per_1m"],
         model["output_price_per_1m"],
+        cached_input_tokens=cached_input_tokens,
+        cached_input_price_per_1m=cached_input_price,
     )
     headroom_cost_exact = _exact_cost(
         req["input_tokens"],
         req["buffered_output_tokens"],
         model["input_price_per_1m"],
         model["output_price_per_1m"],
+        cached_input_tokens=cached_input_tokens,
+        cached_input_price_per_1m=cached_input_price,
     )
     estimated_cost = float(estimated_cost_exact)
     headroom_cost = float(headroom_cost_exact)
@@ -650,6 +788,10 @@ def _evaluate_model(
         "model_id": model_id,
         "estimated_cost": estimated_cost,
         "headroom_cost": headroom_cost,
+        "cached_pricing_applied": cached_pricing_applied,
+        "estimated_latency_ms": (
+            float(estimated_latency_ms) if estimated_latency_ms is not None else None
+        ),
         "quality_score": quality_score,
         "quality_margin": quality_margin,
         "effective_quality": effective_quality,
@@ -923,6 +1065,7 @@ def _run_demo() -> None:
     mock_adapters = {
         "edge-tiny": make_mock_adapter("edge-tiny", "mock-small-fast"),
         "fast-balanced": make_mock_adapter("fast-balanced", "mock-balanced"),
+        "long-reader": make_mock_adapter("long-reader", "mock-long-context"),
         "mid-engineer": make_mock_adapter("mid-engineer", "mock-reasoning"),
     }
 
@@ -981,6 +1124,20 @@ def _run_demo() -> None:
                 "required_capabilities": ["json_mode"],
             },
             {"prompt": "Should never reach any mock adapter."},
+        ),
+        (
+            "Latency cap + allowlist + cached input tokens (long-reader beats mid-engineer)",
+            {
+                "task": "summarization",
+                "complexity": "medium",
+                "input_tokens": 20_000,
+                "cached_input_tokens": 16_000,
+                "output_tokens": 500,
+                "max_latency_ms": 2_500,
+                "allowed_model_ids": ["long-reader", "mid-engineer", "unverified-beta"],
+                "required_capabilities": ["json_mode"],
+            },
+            {"prompt": "Summarize repeated policy context within 2.5s budget."},
         ),
     ]
 

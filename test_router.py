@@ -834,6 +834,254 @@ class TestDispatchAndAdapters(unittest.TestCase):
             )
 
 
+class TestLatencyAllowlistAndCachedPricing(unittest.TestCase):
+    def test_latency_optional_for_backwards_compatibility(self) -> None:
+        catalog = [
+            {
+                "id": "no-latency",
+                "input_price_per_1m": 0.1,
+                "output_price_per_1m": 0.2,
+                "context_limit": 32_000,
+            },
+            {
+                "id": "with-latency",
+                "input_price_per_1m": 0.5,
+                "output_price_per_1m": 1.0,
+                "estimated_latency_ms": 200,
+                "context_limit": 32_000,
+            },
+        ]
+        # No max_latency_ms -> legacy behavior preserved (no-latency wins on cost).
+        unlimited = route_request(catalog, {"input_tokens": 1_000, "output_tokens": 200})
+        self.assertEqual(unlimited["selected"]["model_id"], "no-latency")
+        self.assertIsNone(unlimited["selected"]["estimated_latency_ms"])
+
+        # With max_latency_ms -> missing latency fails closed.
+        limited = route_request(
+            catalog,
+            {"input_tokens": 1_000, "output_tokens": 200, "max_latency_ms": 200},
+        )
+        self.assertEqual(limited["selected"]["model_id"], "with-latency")
+        self.assertEqual(limited["selected"]["estimated_latency_ms"], 200.0)
+        excluded = next(item for item in limited["excluded"] if item["model_id"] == "no-latency")
+        self.assertIn("missing_latency_estimate", [ex["code"] for ex in excluded["exclusions"]])
+
+    def test_latency_boundary_and_validation(self) -> None:
+        catalog = [
+            {
+                "id": "exact-boundary",
+                "input_price_per_1m": 0.5,
+                "output_price_per_1m": 0.5,
+                "estimated_latency_ms": 500,
+                "context_limit": 16_000,
+            },
+            {
+                "id": "too-slow",
+                "input_price_per_1m": 0.1,
+                "output_price_per_1m": 0.1,
+                "estimated_latency_ms": 500.01,
+                "context_limit": 16_000,
+            },
+            {
+                "id": "bad-bool",
+                "input_price_per_1m": 0.1,
+                "output_price_per_1m": 0.1,
+                "estimated_latency_ms": True,
+                "context_limit": 16_000,
+            },
+            {
+                "id": "bad-negative",
+                "input_price_per_1m": 0.1,
+                "output_price_per_1m": 0.1,
+                "estimated_latency_ms": -1,
+                "context_limit": 16_000,
+            },
+        ]
+        res = route_request(catalog, {"input_tokens": 1_000, "output_tokens": 100, "max_latency_ms": 500})
+        self.assertEqual(res["selected"]["model_id"], "exact-boundary")
+        by_id = {item["model_id"]: [ex["code"] for ex in item["exclusions"]] for item in res["excluded"]}
+        self.assertIn("latency_limit_exceeded", by_id["too-slow"])
+        self.assertIn("invalid_model_spec", by_id["bad-bool"])
+        self.assertIn("invalid_model_spec", by_id["bad-negative"])
+
+        bad_req = route_request(catalog[:1], {"input_tokens": 100, "output_tokens": 10, "max_latency_ms": -5})
+        self.assertEqual(bad_req["status"], "no_match")
+        self.assertTrue(any("max_latency_ms" in err for err in bad_req["input_errors"]))
+
+    def test_allowlist_filters_strictly_and_supports_empty_list(self) -> None:
+        base_req = {
+            "task": "extraction",
+            "complexity": "low",
+            "input_tokens": 2_000,
+            "output_tokens": 400,
+            "max_cost": 0.01,
+            "required_capabilities": ["json_mode"],
+        }
+        # None -> no allowlist restriction.
+        open_res = route_request(ILLUSTRATIVE_CATALOG, base_req)
+        self.assertEqual(open_res["selected"]["model_id"], "edge-tiny")
+
+        # Trimmed allowlist restricts eligible set; quality checks still apply.
+        restricted = route_request(
+            ILLUSTRATIVE_CATALOG,
+            {**base_req, "allowed_model_ids": [" fast-balanced ", "mid-engineer"]},
+        )
+        self.assertEqual(restricted["selected"]["model_id"], "fast-balanced")
+        edge_excl = next(item for item in restricted["excluded"] if item["model_id"] == "edge-tiny")
+        self.assertIn("not_in_allowlist", [ex["code"] for ex in edge_excl["exclusions"]])
+
+        # Empty allowlist explicitly permits zero models.
+        empty = route_request(ILLUSTRATIVE_CATALOG, {**base_req, "allowed_model_ids": []})
+        self.assertEqual(empty["status"], "no_match")
+        self.assertTrue(
+            all("not_in_allowlist" in [ex["code"] for ex in item["exclusions"]] for item in empty["excluded"])
+        )
+
+        # Invalid allowlist fails closed with input_errors.
+        invalid = route_request(ILLUSTRATIVE_CATALOG, {**base_req, "allowed_model_ids": ["valid", ""]})
+        self.assertEqual(invalid["status"], "no_match")
+        self.assertTrue(any("allowed_model_ids" in err for err in invalid["input_errors"]))
+
+    def test_cached_input_pricing_no_double_counting_and_conservative_fallback(self) -> None:
+        catalog = [
+            {
+                "id": "with-cache-price",
+                "input_price_per_1m": 1.00,
+                "cached_input_price_per_1m": 0.10,
+                "output_price_per_1m": 2.00,
+                "context_limit": 20_000,
+            },
+            {
+                "id": "no-cache-price",
+                "input_price_per_1m": 0.50,
+                "output_price_per_1m": 2.00,
+                "context_limit": 20_000,
+            },
+        ]
+        # 10,000 total input (8,000 cached + 2,000 uncached) + 1,000 output:
+        # with-cache-price: (2000*1.00 + 8000*0.10 + 1000*2.00)/1e6 = 0.0048
+        # no-cache-price: conservative full input price = (10000*0.50 + 1000*2.00)/1e6 = 0.0070
+        res = route_request(
+            catalog,
+            {
+                "input_tokens": 10_000,
+                "cached_input_tokens": 8_000,
+                "output_tokens": 1_000,
+                "output_growth_factor": 1.0,
+            },
+        )
+        self.assertEqual(res["selected"]["model_id"], "with-cache-price")
+        self.assertAlmostEqual(res["selected"]["estimated_cost"], 0.0048)
+        self.assertTrue(res["selected"]["cached_pricing_applied"])
+        self.assertEqual(res["request_summary"]["uncached_input_tokens"], 2_000)
+
+        fallback = next(item for item in res["qualified"] if item["model_id"] == "no-cache-price")
+        self.assertAlmostEqual(fallback["estimated_cost"], 0.0070)
+        self.assertFalse(fallback["cached_pricing_applied"])
+
+        # Same request with cached_input_tokens=0 -> no-cache-price wins (0.0070 vs 0.0120).
+        no_cache_req = route_request(
+            catalog,
+            {"input_tokens": 10_000, "output_tokens": 1_000, "output_growth_factor": 1.0},
+        )
+        self.assertEqual(no_cache_req["selected"]["model_id"], "no-cache-price")
+        self.assertFalse(no_cache_req["selected"]["cached_pricing_applied"])
+
+        # Exact Decimal budget boundary with cached input pricing:
+        exact_pass = route_request(
+            catalog[:1],
+            {
+                "input_tokens": 10_000,
+                "cached_input_tokens": 8_000,
+                "output_tokens": 1_000,
+                "output_growth_factor": 1.0,
+                "max_cost": 0.0048,
+            },
+        )
+        self.assertEqual(exact_pass["status"], "selected")
+
+        tiny_fail = route_request(
+            catalog[:1],
+            {
+                "input_tokens": 10_000,
+                "cached_input_tokens": 8_000,
+                "output_tokens": 1_000,
+                "output_growth_factor": 1.0,
+                "max_cost": 0.0047999999999,
+            },
+        )
+        self.assertEqual(tiny_fail["status"], "no_match")
+
+    def test_cached_input_validation_and_context_counting(self) -> None:
+        catalog = [
+            {
+                "id": "ctx-limited",
+                "input_price_per_1m": 1.0,
+                "cached_input_price_per_1m": 0.1,
+                "output_price_per_1m": 1.0,
+                "context_limit": 10_000,
+            }
+        ]
+        # Cached tokens > input tokens rejected deterministically.
+        too_many = route_request(
+            catalog,
+            {"input_tokens": 5_000, "cached_input_tokens": 5_001, "output_tokens": 100},
+        )
+        self.assertEqual(too_many["status"], "no_match")
+        self.assertTrue(any("cached_input_tokens" in err for err in too_many["input_errors"]))
+
+        # Cached input tokens still consume the context window.
+        ctx_exceeded = route_request(
+            catalog,
+            {"input_tokens": 9_500, "cached_input_tokens": 8_000, "output_tokens": 1_000},
+        )
+        self.assertEqual(ctx_exceeded["status"], "no_match")
+        self.assertIn("context_limit_exceeded", [ex["code"] for ex in ctx_exceeded["excluded"][0]["exclusions"]])
+
+        # Invalid cached_input_price_per_1m rejected as invalid_model_spec.
+        bad_price = route_request(
+            [
+                {
+                    "id": "bad-cache-price",
+                    "input_price_per_1m": 1.0,
+                    "cached_input_price_per_1m": False,
+                    "output_price_per_1m": 1.0,
+                    "context_limit": 10_000,
+                }
+            ],
+            {"input_tokens": 1_000, "output_tokens": 100},
+        )
+        self.assertIn("invalid_model_spec", [ex["code"] for ex in bad_price["excluded"][0]["exclusions"]])
+
+        # Backwards-compatible 4-arg estimate_cost matches keyword cached call.
+        self.assertEqual(
+            estimate_cost(10_000, 1_000, 1.0, 2.0),
+            estimate_cost(10_000, 1_000, 1.0, 2.0, cached_input_tokens=0, cached_input_price_per_1m=0.1),
+        )
+
+    def test_permutation_invariance_with_new_fields(self) -> None:
+        subset = [
+            m for m in ILLUSTRATIVE_CATALOG
+            if m["id"] in {"edge-tiny", "fast-balanced", "long-reader", "mid-engineer"}
+        ]
+        req = {
+            "task": "extraction",
+            "complexity": "low",
+            "input_tokens": 10_000,
+            "cached_input_tokens": 6_000,
+            "output_tokens": 500,
+            "max_latency_ms": 2_500,
+            "allowed_model_ids": ["edge-tiny", "fast-balanced", "long-reader", "mid-engineer"],
+            "required_capabilities": ["json_mode"],
+        }
+        baseline = route_request(subset, req)
+        expected = [item["model_id"] for item in baseline["qualified"]]
+        for perm in itertools.permutations(subset):
+            res = route_request(list(perm), req)
+            self.assertEqual([item["model_id"] for item in res["qualified"]], expected)
+            self.assertEqual(res["selected"]["model_id"], baseline["selected"]["model_id"])
+
+
 class TestDocumentationHtml(unittest.TestCase):
     def test_readme_openai_responses_adapter_wiring_offline(self) -> None:
         readme = Path(__file__).with_name("README.md").read_text(encoding="utf-8")

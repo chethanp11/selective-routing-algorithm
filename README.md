@@ -1,214 +1,81 @@
 # Provider-Neutral LLM Router & Dispatcher (Python)
 
-A small, zero-dependency Python module (`router.py`) for agentic AI applications that routes each agent step to an appropriate qualifying model—cheaper models for low-effort steps and more capable models for harder steps—and dispatches the step to a caller-supplied adapter callable.
+Choose which AI model should handle each step in your application. You supply a list of models, their prices and task-quality estimates, and the requirements for a step. `router.py` filters out models that do not meet those requirements, then selects the one with the lowest estimated cost among those that qualify.
 
-Policy: **`lcb-headroom-min-cost v1.2.0`**
+It can stop at that selection or call a function you provide (an **adapter**) to run the selected model. It does not generate answers itself or automatically judge how difficult a prompt is.
 
-> **Illustrative example data:** All model IDs, prices, context limits, capabilities, and quality scores in `ILLUSTRATIVE_CATALOG` inside `router.py` are synthetic placeholders for demonstration only. They are not live vendor pricing or verified benchmark scores. No claims of measured cost savings or verified novelty are made.
+**No installation, API key, or network access is needed to try it.** The bundled model data is synthetic, and the demo uses local mock functions. Estimated costs are not enforced spending limits, and savings or answer quality are not guaranteed.
 
-## Repository Contents
+## Quick Start (Offline)
 
-- `router.py` — Reusable routing and dispatch module (`route_request`, `dispatch_step`, `AgentStepRouter`), helper utilities (`compute_buffered_output_tokens`, `estimate_cost`, `format_cost`), `DEFAULT_COMPLEXITY_REQUIREMENTS`, `DEFAULT_OPTIONS`, `ILLUSTRATIVE_CATALOG`, and a runnable offline mock-adapter demo.
-- `test_router.py` — Focused `unittest` suite (32 tests) covering selection, missing evidence, uncertainty margins, constraints, duplicate IDs, headroom, transitive tie-breaking, complexity tiers, optional classifier behavior, adapter dispatch, error propagation, offline OpenAI adapter wiring, and HTML documentation checks.
-- `index.html` — Standalone static HTML documentation (no JavaScript router).
-- `README.md` — Practical setup, configuration, adapter integration, and API guide.
-
-## Prerequisites & Setup
-
-- **Python:** 3.10+ recommended (uses `from __future__ import annotations` and stdlib only; verified on Python 3.14.5).
-- **Dependencies:** None (pure Python standard library: `collections.abc`, `decimal`, `math`, `typing`).
-- **Credentials / Network:** None required by `router.py` itself. Provider SDKs and credentials live exclusively inside your own adapter callables.
-
-No installation or build step is required. Run from the repository root, or copy `router.py` directly into your project:
+From the repository root, with Python 3.10+:
 
 ```bash
 python3 router.py
+python3 -m unittest -v test_router.py
 ```
 
-## Public API Overview
+The first command runs several mock steps and prints the selected model, estimated cost, and reasons other models were excluded. The second runs the offline tests. Neither needs third-party packages or credentials.
 
-| Symbol | Purpose |
-| --- | --- |
-| `route_request(catalog, request, options=None)` | Selects the lowest-cost qualifying model without invoking any adapter. |
-| `dispatch_step(catalog, adapters, request, *, payload=None, classifier=None, options=None)` | Selects a model and invokes `adapters[model_id](payload, decision)` once. |
-| `AgentStepRouter(catalog, adapters, *, classifier=None, options=None)` | Thin convenience wrapper exposing `.route(request)` and `.run_step(request, payload=None)`. |
-| `compute_buffered_output_tokens(output_tokens, output_growth_factor)` | Computes `ceil(Decimal(output_tokens) * Decimal(output_growth_factor))`. |
-| `estimate_cost(input_tokens, output_tokens, input_price_per_1m, output_price_per_1m)` | Computes baseline or headroom cost as a `float` (exact `Decimal` internally). |
-| `format_cost(cost)` | Formats a cost value for human-readable logging (`$0.000256`, `$0.0123`, or `—`). |
+## Small Working Example
 
-## Configuration & Inputs
+Save this as `example.py` beside `router.py`, then run `python3 example.py`. It routes one simple step and calls a local function—not an AI service:
 
-### 1. Model Catalog (`catalog`)
+```python
+from router import AgentStepRouter, ILLUSTRATIVE_CATALOG
 
-A `list` or `tuple` of model dictionaries. Every valid model `id` (whitespace-trimmed) **must be unique** across the catalog; duplicate IDs are rejected deterministically with `status="no_match"` and `input_errors`.
 
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `id` | `str` | Yes | Unique, non-empty provider-neutral model identifier (used to look up `adapters[id]`). |
-| `input_price_per_1m` | `int \| float` | Yes | Finite price per 1,000,000 input tokens (`>= 0`; booleans rejected). |
-| `output_price_per_1m` | `int \| float` | Yes | Finite price per 1,000,000 output tokens (`>= 0`; booleans rejected). |
-| `context_limit` | `int \| float` | Yes | Total input + output token limit (`> 0`). |
-| `max_output_tokens` | `int \| float` | No | Optional completion token cap (`> 0`). |
-| `capabilities` | `list[str] \| tuple[str, ...]` | No | Supported capability tags (e.g., `["json_mode", "tool_calling", "reasoning"]`). |
-| `supported_complexities` | `list[str] \| tuple[str, ...]` | No | Allowed complexity tiers (e.g., `["low", "medium"]`). Omit to allow any tier subject to quality and capability gates. |
-| `enabled` | `bool` | No | Defaults to `True`. Set `False` to exclude without deleting the entry. |
-| `provider` | `str` | No | Display label only; does not affect ranking. |
-| `quality` | `dict[str, dict]` | No | Map of `task -> {"score": float in [0, 1], "margin": float >= 0}`. |
+def mock_adapter(payload: str, decision: dict) -> str:
+    # Echo the input locally; this is not a model call or real extraction.
+    return f"Mock received: {payload}"
 
-### 2. Per-Step Request (`request`)
 
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `input_tokens` | `int \| float` | Yes | Estimated prompt/input tokens (`>= 0`). |
-| `output_tokens` | `int \| float` | Yes | Estimated baseline completion/output tokens (`>= 0`). |
-| `task` | `str` | Conditional | Lookup key inside `model["quality"]`. Required when quality gating is active. |
-| `complexity` | `str` | No | Explicit caller-supplied tier (`"low"`, `"medium"`, or `"high"` by default). |
-| `output_growth_factor` | `int \| float` | No | Multiplier for output-growth headroom (`>= 1`; defaults to `1.25`). |
-| `max_cost` | `int \| float` | No | Hard per-step budget ceiling (`>= 0`) checked against both baseline and headroom costs. |
-| `min_quality` | `int \| float` | No | Minimum LCB quality score in `[0, 1]`. Combined via `max` with the complexity tier's floor. |
-| `uncertainty_multiplier` | `int \| float` | No | Multiplier `k >= 0` applied to `margin` (`LCB = max(0, score - k * margin)`; default `1.0`). |
-| `required_capabilities` | `list[str] \| tuple[str, ...]` | No | Required capability tags. Combined via `union` with the complexity tier's capabilities. |
-
-### 3. Complexity Tiers (`DEFAULT_COMPLEXITY_REQUIREMENTS`)
-
-| `complexity` | `min_quality` (LCB) | `required_capabilities` | Typical Agent Step |
-| --- | --- | --- | --- |
-| `"low"` | `0.70` | `()` | Formatting, simple extraction, classification |
-| `"medium"` | `0.78` | `()` | Standard synthesis, structured tool calls |
-| `"high"` | `0.85` | `("reasoning",)` | Planning, verification, conflict resolution |
-
-Complexity is **always explicit and caller-supplied** unless you pass a `classifier(payload, request)` callable to `dispatch_step` or `AgentStepRouter`. Even when `classifier` is provided, it is **only** invoked if `request["complexity"]` is omitted or empty (`None` / `""`). Caller-supplied values always take precedence and are never overwritten; `request` is never mutated.
-
-### 4. Policy Options (`options`)
-
-| Option | Default | Description |
-| --- | --- | --- |
-| `default_output_growth_factor` | `1.25` | Fallback `output_growth_factor` (`>= 1`). |
-| `default_uncertainty_multiplier` | `1.0` | Fallback `uncertainty_multiplier` (`>= 0`). |
-| `require_quality_evidence` | `False` | Require valid task quality evidence + margin even when no `min_quality` floor is set. |
-| `complexity_requirements` | `DEFAULT_COMPLEXITY_REQUIREMENTS` | Non-empty dict overriding tier definitions. |
-
-## Architecture & Dispatch Flow
-
-The diagram below traces a single call to `dispatch_step` (or `AgentStepRouter.run_step`), showing every branch implemented in `router.py`:
-
-```mermaid
-flowchart TD
-    Caller["Caller / Agent Loop (catalog, adapters, request, payload, optional classifier, options)"]
-    HasComplexity{"request is dict with non-empty complexity?"}
-    UseCaller["Use caller complexity (complexity_source = caller)"]
-    HasClassifier{"Optional classifier provided and request is dict?"}
-    RunClassifier["Call classifier(payload, request) (errors propagate; shallow copy; source = classifier)"]
-    NoComplexity["Leave complexity unset (complexity_source = none)"]
-    Route["route_request: validate options, unique trimmed IDs, request; qualify all gates; rank by exact Decimal key"]
-    Qualified{"status == selected?"}
-    NoMatch["Return status = no_match (adapter_called = False, response = None, no adapter invoked)"]
-    HasAdapter{"adapters is Mapping and adapters[model_id] is callable?"}
-    MissingAdapter["Return status = missing_adapter (adapter_called = False, response = None, no fallback)"]
-    Invoke["Call adapter(payload, decision) once (no retry or fallback)"]
-    AdapterErr["Exception propagates directly to caller"]
-    Dispatched["Return status = dispatched (adapter_called = True, response, model_id, decision)"]
-
-    Caller --> HasComplexity
-    HasComplexity -- "Yes" --> UseCaller
-    HasComplexity -- "No" --> HasClassifier
-    HasClassifier -- "Yes" --> RunClassifier
-    HasClassifier -- "No" --> NoComplexity
-    UseCaller --> Route
-    RunClassifier --> Route
-    NoComplexity --> Route
-    Route --> Qualified
-    Qualified -- "No" --> NoMatch
-    Qualified -- "Yes" --> HasAdapter
-    HasAdapter -- "No" --> MissingAdapter
-    HasAdapter -- "Yes" --> Invoke
-    Invoke -- "Raises" --> AdapterErr
-    Invoke -- "Returns value" --> Dispatched
+router = AgentStepRouter(
+    ILLUSTRATIVE_CATALOG,  # synthetic models, prices, and quality scores
+    adapters={model["id"]: mock_adapter for model in ILLUSTRATIVE_CATALOG},
+)
+outcome = router.run_step(
+    {
+        "task": "extraction",
+        "complexity": "low",
+        "input_tokens": 1_000,
+        "output_tokens": 200,
+    },
+    payload="Order #1234 shipped.",
+)
+print(outcome["status"], outcome["model_id"])
+print(outcome["response"])
 ```
 
-**Flow summary (text):**
-
-1. **Complexity source:** If the caller provides a non-empty `complexity` on a valid `request` dict, it is used directly (`complexity_source="caller"`). Otherwise, if a `classifier` callable was provided (and `request` is a dict), `classifier(payload, request)` runs once on a shallow copy (`complexity_source="classifier"`); any exception raised by the classifier propagates directly. With neither, `complexity_source` is `"none"`.
-2. **Selection & qualification (`route_request`):** Validates `options`, `catalog` (including unique trimmed model IDs), and `request`; evaluates every model against all gates without short-circuiting; and ranks qualified models with the transitive exact `Decimal` tuple key.
-3. **No-match path:** If validation fails, no model qualifies, or a classifier returns an unknown tier, `dispatch_step` returns `status="no_match"` with `adapter_called=False`, `response=None`, and full diagnostics in `decision`. No adapter is invoked.
-4. **Adapter check:** If a model is selected, `dispatch_step` checks that `adapters` is a `Mapping` with a callable registered under `model_id`. If not, it returns `status="missing_adapter"` with `adapter_called=False` and does **not** fall back to another model.
-5. **Single dispatch:** Otherwise `adapter(payload, decision)` is invoked exactly once. Any exception propagates directly to the caller (no retries or implicit fallback); a returned value is wrapped in the `status="dispatched"` envelope alongside `model_id`, `complexity_source`, and `decision`.
-
-## Policy Formula & Transitive Ranking
-
-All cost and quality comparisons use exact `Decimal(str(...))` arithmetic with **no tolerance epsilon** relaxing budgets or quality thresholds:
+Expected output:
 
 ```text
-buffered_output_tokens = ceil(Decimal(output_tokens) * Decimal(output_growth_factor))
-effective_min_quality  = max(request.min_quality, complexity_tier.min_quality)
-effective_capabilities = union(request.required_capabilities, complexity_tier.required_capabilities)
-estimated_cost         = (Decimal(input_tokens) * Decimal(input_price_per_1m) + Decimal(output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
-headroom_cost          = (Decimal(input_tokens) * Decimal(input_price_per_1m) + Decimal(buffered_output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
-effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_multiplier) * Decimal(margin))
+dispatched edge-tiny
+Mock received: Order #1234 shipped.
 ```
 
-Qualified models (those passing every gate) are ranked using a single transitive tuple sort key (a strict total order once unique `model_id`s are enforced):
+- **Catalog:** the available models and the estimates used to compare them.
+- **Request:** the task, caller-supplied difficulty, and estimated token counts used for selection. These counts are not calculated from the payload.
+- **Payload:** the actual input passed unchanged to the selected adapter.
+- **Outcome:** the dispatch status, selected model, adapter response, and selection diagnostics.
 
-1. Lowest exact `estimated_cost` (`Decimal`)
-2. Lowest exact `headroom_cost` (`Decimal`)
-3. Known `effective_quality` ahead of `None`, then highest exact `effective_quality` (`Decimal`)
-4. Highest `context_limit`
-5. Ascending lexicographical `model_id`
+If no model qualifies, the result is `no_match` and no adapter runs. If the selected model has no registered adapter, it is `missing_adapter`; the router does not try another model. Adapter exceptions propagate to your application.
 
-## Runnable Offline Example
+## Where to Go Next
 
-Run the built-in offline demo with local mock adapters:
-
-```bash
-python3 router.py
-```
-
-Observed output:
-
-```text
-Policy: lcb-headroom-min-cost v1.2.0 (OFFLINE MOCK DEMO — ILLUSTRATIVE DATA)
-
-=== Simple agent step (caller complexity='low') ===
-  STATUS: dispatched | model=edge-tiny | complexity_source=caller | est=$0.000256 | headroom=$0.000280 | LCB=0.730
-  RESPONSE: [mock-small-fast] handled prompt: Extract order_id and total from this receipt.
-    excluded frontier-max: budget_exceeded
-    excluded unverified-beta: missing_uncertainty_evidence
-
-=== Medium agent step (caller complexity='medium', LCB filters noise) ===
-  STATUS: dispatched | model=fast-balanced | complexity_source=caller | est=$0.000900 | headroom=$0.001000 | LCB=0.850
-  RESPONSE: [mock-balanced] handled prompt: Extract structured line items with tax validation.
-    excluded edge-tiny: quality_lcb_below_threshold
-    excluded frontier-max: budget_exceeded
-    excluded noisy-bargain: quality_lcb_below_threshold
-    excluded unverified-beta: missing_uncertainty_evidence
-
-=== Complex agent step (caller complexity='high', adds reasoning) ===
-  STATUS: dispatched | model=mid-engineer | complexity_source=caller | est=$0.004320 | headroom=$0.004800 | LCB=0.900
-  RESPONSE: [mock-reasoning] handled prompt: Reconcile conflicting clauses and extract obligations.
-    excluded edge-tiny: missing_capability, quality_lcb_below_threshold
-    excluded fast-balanced: missing_capability
-    excluded frontier-max: budget_exceeded
-    excluded long-reader: missing_capability
-    excluded noisy-bargain: missing_capability, quality_lcb_below_threshold
-    excluded unverified-beta: missing_uncertainty_evidence
-
-=== Headroom squeeze (no_match — no adapter called) ===
-  STATUS: no_match | adapter_called=False | No model satisfies all requirements (7 excluded). Constraints were not relaxed.
-    excluded edge-tiny: quality_lcb_below_threshold
-    excluded fast-balanced: budget_headroom_exceeded
-    excluded frontier-max: budget_exceeded
-    excluded long-reader: budget_exceeded
-    excluded mid-engineer: budget_exceeded
-    excluded noisy-bargain: quality_lcb_below_threshold
-    excluded unverified-beta: missing_uncertainty_evidence
-
-=== Missing adapter (selected mid-engineer, no fallback) ===
-  STATUS: missing_adapter | selected=mid-engineer | adapter_called=False | No callable adapter registered for selected model "mid-engineer".
-
-Mock adapter call counts: {'edge-tiny': 1, 'fast-balanced': 1, 'mid-engineer': 1}
-```
+- [Connect real models](#integrating-caller-supplied-real-model-adapters) when you are ready to replace mocks.
+- [Understand the limits](#limitations--non-claims) before using estimates in production.
+- [See the dispatch diagram](#architecture--dispatch-flow) for the execution flow.
+- [Look up API calls](#public-api-overview), [input fields](#configuration--inputs), or [result fields](#returned-results--error-handling) in the reference below.
 
 ## Integrating Caller-Supplied Real Model Adapters
+
+To connect a real model:
+
+1. Replace the illustrative catalog with your model IDs, verified prices and limits, and measured task-quality evidence.
+2. Register a callable under each catalog model ID. Keep SDK clients and credentials inside your application.
+3. Enforce provider output limits, timeouts, and any retry policy in your adapter or calling application. Capability tags only filter selection; they do not enable provider features.
+4. Handle `dispatched`, `no_match`, and `missing_adapter`, and catch adapter exceptions where appropriate.
 
 Each adapter is a plain callable with signature:
 
@@ -219,7 +86,7 @@ adapter(payload, decision) -> response
 - `payload` is passed straight through untouched (e.g., messages, prompt text, tool schemas, temperature).
 - `decision` is the full dictionary returned by `route_request(...)`, containing `selected`, `qualified`, `excluded`, `request_summary`, and `policy`.
 
-Minimal provider-neutral integration pattern (replace the stubbed client call inside each adapter with your own SDK/HTTP client and credentials):
+Integration template, not a runnable mock: the functions below intentionally raise `NotImplementedError` until you replace them with your own SDK/HTTP calls. All catalog values here are illustrative.
 
 ```python
 from router import AgentStepRouter
@@ -372,7 +239,179 @@ def run_with_client(client):
 # low_outcome, high_outcome = run_with_client(OpenAI())
 ```
 
+The example does not configure JSON output or enforce output/spend limits; your adapter must supply the relevant provider parameters. Declaring `json_mode` in the catalog does not enable it.
+
 This exact snippet is tested offline in `test_router.py` using a fake client object (no `openai` package or network access required).
+
+## Limitations & Non-Claims
+
+- **Illustrative data only:** bundled prices, latency estimates, limits, and quality records are synthetic examples.
+- **No automatic complexity inference:** callers must supply `complexity` or provide their own `classifier` callback.
+- **Estimates, not enforced limits or guarantees:** `input_tokens`, `cached_input_tokens`, `output_tokens`, and `estimated_latency_ms` are caller-supplied estimates. `max_cost` and `max_latency_ms` filter only against those estimates—they are **not** enforced provider-side output, spend, or SLA caps. Actual usage, billing, and elapsed latency can differ; the integrator must enforce hard limits in its adapter or provider settings as appropriate.
+- **Allowlist is caller-controlled, not automatic governance:** `allowed_model_ids` lets the caller restrict eligible models for sensitive or critical steps; `router.py` does not detect sensitivity, PII, or compliance requirements automatically.
+- **Capabilities filter only:** declared capability tags (such as `"json_mode"`) only filter model selection and do **not** automatically enable provider features; adapters must configure those parameters explicitly in the provider call.
+- **No built-in SDKs, retries, fallbacks, compression, or caching:** adapter lifecycle, timeouts, retry/escalation policies, prompt compression, and caching belong in the calling application.
+- **Unmodeled operational factors:** rate limits, cache write surcharges, batch discounts, streaming, tool loops, and privacy/data-residency enforcement are out of scope.
+- **Simple linear heuristic:** `score - k * margin` is not a statistical guarantee unless supplied margins are calibrated for the target task distribution.
+- **No novelty, correctness, savings, or optimality claims:** no empirical benchmarks, measured production savings, or global optimality guarantees are claimed.
+
+## Repository Contents
+
+- `router.py` — Reusable routing and dispatch module (`route_request`, `dispatch_step`, `AgentStepRouter`), helper utilities (`compute_buffered_output_tokens`, `estimate_cost`, `format_cost`), `DEFAULT_COMPLEXITY_REQUIREMENTS`, `DEFAULT_OPTIONS`, `ILLUSTRATIVE_CATALOG`, and a runnable offline mock-adapter demo.
+- `test_router.py` — Focused `unittest` suite (38 tests) covering selection, missing evidence, uncertainty margins, constraints, duplicate IDs, headroom, optional latency, allowlists, cached-input pricing, backwards compatibility, transitive tie-breaking, complexity tiers, optional classifier behavior, adapter dispatch, error propagation, offline OpenAI adapter wiring, and HTML documentation checks.
+- `index.html` — Standalone static HTML documentation (no JavaScript router).
+- `README.md` — Practical setup, configuration, adapter integration, and API guide.
+
+## Environment Reference
+
+- **Python:** 3.10+ recommended (uses `from __future__ import annotations` and stdlib only; verified on Python 3.14.5).
+- **Dependencies:** None (pure Python standard library: `collections.abc`, `decimal`, `math`, `typing`).
+- **Credentials / Network:** None required by `router.py` itself. Provider SDKs and credentials live exclusively inside your own adapter callables.
+
+No installation or build step is required. Run from the repository root, or copy `router.py` directly into your project:
+
+```bash
+python3 router.py
+```
+
+## Public API Overview
+
+| Symbol | Purpose |
+| --- | --- |
+| `route_request(catalog, request, options=None)` | Selects the lowest-cost qualifying model without invoking any adapter. |
+| `dispatch_step(catalog, adapters, request, *, payload=None, classifier=None, options=None)` | Selects a model and invokes `adapters[model_id](payload, decision)` once. |
+| `AgentStepRouter(catalog, adapters, *, classifier=None, options=None)` | Thin convenience wrapper exposing `.route(request)` and `.run_step(request, payload=None)`. |
+| `compute_buffered_output_tokens(output_tokens, output_growth_factor)` | Computes `ceil(Decimal(output_tokens) * Decimal(output_growth_factor))`. |
+| `estimate_cost(input_tokens, output_tokens, input_price_per_1m, output_price_per_1m, *, cached_input_tokens=0, cached_input_price_per_1m=None)` | Computes baseline or headroom cost as a `float` (exact `Decimal` internally; no double-counting of cached input). |
+| `format_cost(cost)` | Formats a cost value for human-readable logging (`$0.000256`, `$0.0123`, or `—`). |
+
+## Configuration & Inputs
+
+### 1. Model Catalog (`catalog`)
+
+A `list` or `tuple` of model dictionaries. Every valid model `id` (whitespace-trimmed) **must be unique** across the catalog; duplicate IDs are rejected deterministically with `status="no_match"` and `input_errors`.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | `str` | Yes | Unique, non-empty provider-neutral model identifier (used to look up `adapters[id]`). |
+| `input_price_per_1m` | `int \| float` | Yes | Finite price per 1,000,000 uncached input tokens (`>= 0`; booleans rejected). |
+| `cached_input_price_per_1m` | `int \| float` | No | Optional finite price per 1,000,000 cached input tokens (`>= 0`). If omitted when `cached_input_tokens > 0`, falls back conservatively to `input_price_per_1m` (no assumed cache discount). |
+| `output_price_per_1m` | `int \| float` | Yes | Finite price per 1,000,000 output tokens (`>= 0`; booleans rejected). |
+| `estimated_latency_ms` | `int \| float` | No | Optional finite caller-supplied estimated latency in **milliseconds** (`>= 0`). Required only when the step sets `max_latency_ms`. |
+| `context_limit` | `int \| float` | Yes | Total input (including cached input) + output token limit (`> 0`). |
+| `max_output_tokens` | `int \| float` | No | Optional completion token cap (`> 0`). |
+| `capabilities` | `list[str] \| tuple[str, ...]` | No | Supported capability tags (e.g., `["json_mode", "tool_calling", "reasoning"]`). |
+| `supported_complexities` | `list[str] \| tuple[str, ...]` | No | Allowed complexity tiers (e.g., `["low", "medium"]`). Omit to allow any tier subject to quality and capability gates. |
+| `enabled` | `bool` | No | Defaults to `True`. Set `False` to exclude without deleting the entry. |
+| `provider` | `str` | No | Display label only; does not affect ranking. |
+| `quality` | `dict[str, dict]` | No | Map of `task -> {"score": float in [0, 1], "margin": float >= 0}`. |
+
+### 2. Per-Step Request (`request`)
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `input_tokens` | `int \| float` | Yes | Total estimated prompt/input tokens (`>= 0`, **including** any cached subset). |
+| `cached_input_tokens` | `int \| float` | No | Optional estimated subset of `input_tokens` served from cache (`0 <= cached_input_tokens <= input_tokens`; default `0`). Never double-counted, and still counts toward `context_limit`. |
+| `output_tokens` | `int \| float` | Yes | Estimated baseline completion/output tokens (`>= 0`). |
+| `task` | `str` | Conditional | Lookup key inside `model["quality"]`. Required when quality gating is active. |
+| `complexity` | `str` | No | Explicit caller-supplied tier (`"low"`, `"medium"`, or `"high"` by default). |
+| `output_growth_factor` | `int \| float` | No | Multiplier for output-growth headroom (`>= 1`; defaults to `1.25`). |
+| `max_cost` | `int \| float` | No | Hard per-step estimated budget ceiling (`>= 0`) checked against both baseline and headroom costs. |
+| `max_latency_ms` | `int \| float` | No | Optional per-step latency limit in **milliseconds** (`>= 0`). Excludes models missing `estimated_latency_ms` or exceeding this limit; omitted preserves legacy behavior. |
+| `allowed_model_ids` | `list[str] \| tuple[str, ...]` | No | Optional explicit caller-controlled allowlist of eligible model IDs (for sensitivity/criticality routing). `None` imposes no allowlist; `[]` permits zero models. Not automatic governance. |
+| `min_quality` | `int \| float` | No | Minimum LCB quality score in `[0, 1]`. Combined via `max` with the complexity tier's floor. |
+| `uncertainty_multiplier` | `int \| float` | No | Multiplier `k >= 0` applied to `margin` (`LCB = max(0, score - k * margin)`; default `1.0`). |
+| `required_capabilities` | `list[str] \| tuple[str, ...]` | No | Required capability tags. Combined via `union` with the complexity tier's capabilities. |
+
+### 3. Complexity Tiers (`DEFAULT_COMPLEXITY_REQUIREMENTS`)
+
+| `complexity` | `min_quality` (LCB) | `required_capabilities` | Typical Agent Step |
+| --- | --- | --- | --- |
+| `"low"` | `0.70` | `()` | Formatting, simple extraction, classification |
+| `"medium"` | `0.78` | `()` | Standard synthesis, structured tool calls |
+| `"high"` | `0.85` | `("reasoning",)` | Planning, verification, conflict resolution |
+
+Complexity is **always explicit and caller-supplied** unless you pass a `classifier(payload, request)` callable to `dispatch_step` or `AgentStepRouter`. Even when `classifier` is provided, it is **only** invoked if `request["complexity"]` is omitted or empty (`None` / `""`). Caller-supplied values always take precedence and are never overwritten; the dispatcher does not mutate `request`, but the classifier receives the original dict and should treat it as read-only.
+
+### 4. Policy Options (`options`)
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `default_output_growth_factor` | `1.25` | Fallback `output_growth_factor` (`>= 1`). |
+| `default_uncertainty_multiplier` | `1.0` | Fallback `uncertainty_multiplier` (`>= 0`). |
+| `require_quality_evidence` | `False` | Require valid task quality evidence + margin even when no `min_quality` floor is set. |
+| `complexity_requirements` | `DEFAULT_COMPLEXITY_REQUIREMENTS` | Non-empty dict overriding tier definitions. |
+
+## Architecture & Dispatch Flow
+
+The diagram below traces a single call to `dispatch_step` (or `AgentStepRouter.run_step`), showing every branch implemented in `router.py`:
+
+```mermaid
+flowchart TD
+    Caller["Caller / Agent Loop (catalog, adapters, request, payload, optional classifier, options)"]
+    HasComplexity{"request is dict with non-empty complexity?"}
+    UseCaller["Use caller complexity (complexity_source = caller)"]
+    HasClassifier{"Optional classifier provided and request is dict?"}
+    RunClassifier["Call classifier(payload, request) (errors propagate; shallow copy; source = classifier)"]
+    NoComplexity["Leave complexity unset (complexity_source = none)"]
+    Route["route_request: validate options, unique trimmed IDs, request; qualify all gates; rank by exact Decimal key"]
+    Qualified{"status == selected?"}
+    NoMatch["Return status = no_match (adapter_called = False, response = None, no adapter invoked)"]
+    HasAdapter{"adapters is Mapping and adapters[model_id] is callable?"}
+    MissingAdapter["Return status = missing_adapter (adapter_called = False, response = None, no fallback)"]
+    Invoke["Call adapter(payload, decision) once (no retry or fallback)"]
+    AdapterErr["Exception propagates directly to caller"]
+    Dispatched["Return status = dispatched (adapter_called = True, response, model_id, decision)"]
+
+    Caller --> HasComplexity
+    HasComplexity -- "Yes" --> UseCaller
+    HasComplexity -- "No" --> HasClassifier
+    HasClassifier -- "Yes" --> RunClassifier
+    HasClassifier -- "No" --> NoComplexity
+    UseCaller --> Route
+    RunClassifier --> Route
+    NoComplexity --> Route
+    Route --> Qualified
+    Qualified -- "No" --> NoMatch
+    Qualified -- "Yes" --> HasAdapter
+    HasAdapter -- "No" --> MissingAdapter
+    HasAdapter -- "Yes" --> Invoke
+    Invoke -- "Raises" --> AdapterErr
+    Invoke -- "Returns value" --> Dispatched
+```
+
+**Flow summary (text):**
+
+1. **Complexity source:** If the caller provides a non-empty `complexity` on a valid `request` dict, it is used directly (`complexity_source="caller"`). Otherwise, if a `classifier` callable was provided (and `request` is a dict), `classifier(payload, request)` runs once with the original request, then the returned complexity is added to a shallow copy for routing (`complexity_source="classifier"`); any exception raised by the classifier propagates directly. With neither, `complexity_source` is `"none"`.
+2. **Selection & qualification (`route_request`):** Validates `options`, `catalog` (including unique trimmed model IDs), and `request`; evaluates every model against all gates without short-circuiting; and ranks qualified models with the transitive exact `Decimal` tuple key.
+3. **No-match path:** If validation fails, no model qualifies, or a classifier returns an unknown tier, `dispatch_step` returns `status="no_match"` with `adapter_called=False`, `response=None`, and full diagnostics in `decision`. No adapter is invoked.
+4. **Adapter check:** If a model is selected, `dispatch_step` checks that `adapters` is a `Mapping` with a callable registered under `model_id`. If not, it returns `status="missing_adapter"` with `adapter_called=False` and does **not** fall back to another model.
+5. **Single dispatch:** Otherwise `adapter(payload, decision)` is invoked exactly once. Any exception propagates directly to the caller (no retries or implicit fallback); a returned value is wrapped in the `status="dispatched"` envelope alongside `model_id`, `complexity_source`, and `decision`.
+
+## Policy Formula & Transitive Ranking
+
+All cost and quality comparisons use exact `Decimal(str(...))` arithmetic with **no tolerance epsilon** relaxing budgets or quality thresholds:
+
+```text
+uncached_input_tokens  = Decimal(input_tokens) - Decimal(cached_input_tokens)   # cached <= input
+cached_price           = Decimal(cached_input_price_per_1m) if provided else Decimal(input_price_per_1m)
+buffered_output_tokens = ceil(Decimal(output_tokens) * Decimal(output_growth_factor))
+effective_min_quality  = max(request.min_quality, complexity_tier.min_quality)
+effective_capabilities = union(request.required_capabilities, complexity_tier.required_capabilities)
+estimated_cost         = (uncached_input_tokens * Decimal(input_price_per_1m) + Decimal(cached_input_tokens) * cached_price + Decimal(output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
+headroom_cost          = (uncached_input_tokens * Decimal(input_price_per_1m) + Decimal(cached_input_tokens) * cached_price + Decimal(buffered_output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
+effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_multiplier) * Decimal(margin))
+```
+
+**Cached-input pricing semantics:** `cached_input_tokens` is a subset of `input_tokens`, so total billed input tokens always equal `uncached_input_tokens + cached_input_tokens == input_tokens` (never double-counted). Cache hits are never assumed: if a model omits `cached_input_price_per_1m`, all input tokens are conservatively billed at `input_price_per_1m` (`cached_pricing_applied=False`). When `cached_input_tokens == 0`, the formula reduces identically to the standard uncached calculation.
+
+Qualified models (those passing every gate) are ranked using a single transitive tuple sort key (a strict total order once unique `model_id`s are enforced):
+
+1. Lowest exact `estimated_cost` (`Decimal`)
+2. Lowest exact `headroom_cost` (`Decimal`)
+3. Known `effective_quality` ahead of `None`, then highest exact `effective_quality` (`Decimal`)
+4. Highest `context_limit`
+5. Ascending lexicographical `model_id`
 
 ## Returned Results & Error Handling
 
@@ -385,8 +424,10 @@ This exact snippet is tested offline in `test_router.py` using a fake client obj
 - `qualified`: eligible candidates sorted in exact ranking order (each assigned 1-based `rank`)
 - `excluded`: ineligible candidates sorted by `model_id`, each with every failed check in `exclusions`
 - `request_summary`: normalized request including effective `min_quality`, `required_capabilities`, and `buffered_output_tokens` (`None` on input error)
-- `policy`: `{"name": "lcb-headroom-min-cost", "version": "1.2.0"}`
+- `policy`: `{"name": "lcb-headroom-min-cost", "version": "1.3.0"}`
 - `input_errors`: validation error strings (non-empty for invalid catalog/options/request or duplicate IDs)
+
+Each candidate dict also exposes `cached_pricing_applied` (`bool`) and `estimated_latency_ms` (`float | None`). `request_summary` includes `cached_input_tokens`, `uncached_input_tokens`, `max_latency_ms`, and `allowed_model_ids`.
 
 ### `dispatch_step` / `AgentStepRouter.run_step` return dict
 
@@ -407,6 +448,9 @@ Each excluded model collects **all** applicable codes:
 
 - `invalid_model_spec`
 - `model_disabled`
+- `not_in_allowlist`
+- `missing_latency_estimate`
+- `latency_limit_exceeded`
 - `complexity_not_supported`
 - `missing_capability`
 - `context_limit_exceeded`
@@ -428,24 +472,87 @@ No implicit retries, silent exception catching, or fallback calls occur:
 - If a caller-supplied `classifier` raises an exception, it propagates directly.
 - If `classifier` returns an invalid tier (not in `complexity_requirements`), `route_request` rejects it deterministically with `status="no_match"`, `adapter_called=False`, and `input_errors`.
 
+## Runnable Offline Example
+
+Run the built-in offline demo with local mock adapters:
+
+```bash
+python3 router.py
+```
+
+Observed output:
+
+```text
+Policy: lcb-headroom-min-cost v1.3.0 (OFFLINE MOCK DEMO — ILLUSTRATIVE DATA)
+
+=== Simple agent step (caller complexity='low') ===
+  STATUS: dispatched | model=edge-tiny | complexity_source=caller | est=$0.000256 | headroom=$0.000280 | LCB=0.730
+  RESPONSE: [mock-small-fast] handled prompt: Extract order_id and total from this receipt.
+    excluded frontier-max: budget_exceeded
+    excluded unverified-beta: missing_uncertainty_evidence
+
+=== Medium agent step (caller complexity='medium', LCB filters noise) ===
+  STATUS: dispatched | model=fast-balanced | complexity_source=caller | est=$0.000900 | headroom=$0.001000 | LCB=0.850
+  RESPONSE: [mock-balanced] handled prompt: Extract structured line items with tax validation.
+    excluded edge-tiny: quality_lcb_below_threshold
+    excluded frontier-max: budget_exceeded
+    excluded noisy-bargain: quality_lcb_below_threshold
+    excluded unverified-beta: missing_uncertainty_evidence
+
+=== Complex agent step (caller complexity='high', adds reasoning) ===
+  STATUS: dispatched | model=mid-engineer | complexity_source=caller | est=$0.004320 | headroom=$0.004800 | LCB=0.900
+  RESPONSE: [mock-reasoning] handled prompt: Reconcile conflicting clauses and extract obligations.
+    excluded edge-tiny: missing_capability, quality_lcb_below_threshold
+    excluded fast-balanced: missing_capability
+    excluded frontier-max: budget_exceeded
+    excluded long-reader: missing_capability
+    excluded noisy-bargain: missing_capability, quality_lcb_below_threshold
+    excluded unverified-beta: missing_uncertainty_evidence
+
+=== Headroom squeeze (no_match — no adapter called) ===
+  STATUS: no_match | adapter_called=False | No model satisfies all requirements (7 excluded). Constraints were not relaxed.
+    excluded edge-tiny: quality_lcb_below_threshold
+    excluded fast-balanced: budget_headroom_exceeded
+    excluded frontier-max: budget_exceeded
+    excluded long-reader: budget_exceeded
+    excluded mid-engineer: budget_exceeded
+    excluded noisy-bargain: quality_lcb_below_threshold
+    excluded unverified-beta: missing_uncertainty_evidence
+
+=== Latency cap + allowlist + cached input tokens (long-reader beats mid-engineer) ===
+  STATUS: dispatched | model=long-reader | complexity_source=caller | est=$0.008400 | headroom=$0.008800 | LCB=0.890
+  RESPONSE: [mock-long-context] handled prompt: Summarize repeated policy context within 2.5s budget.
+    excluded edge-tiny: not_in_allowlist, context_limit_exceeded, quality_lcb_below_threshold
+    excluded fast-balanced: not_in_allowlist
+    excluded frontier-max: not_in_allowlist, latency_limit_exceeded
+    excluded noisy-bargain: not_in_allowlist, quality_lcb_below_threshold
+    excluded unverified-beta: missing_latency_estimate, missing_quality_evidence
+
+=== Missing adapter (selected mid-engineer, no fallback) ===
+  STATUS: missing_adapter | selected=mid-engineer | adapter_called=False | No callable adapter registered for selected model "mid-engineer".
+
+Mock adapter call counts: {'edge-tiny': 1, 'fast-balanced': 1, 'mid-engineer': 1, 'long-reader': 1}
+```
+
 ## Running the Tests
 
 ```bash
 python3 -m unittest -v test_router.py
 ```
 
-Current status: **32 tests passing** (selection, missing evidence/margins, uncertainty filtering, constraints, duplicate IDs, exact `Decimal` budget/quality boundaries, headroom, transitive permutation invariance, caller-supplied complexity, optional classifier, dispatch, missing adapters, exception propagation, offline OpenAI Responses API adapter wiring, and HTML documentation checks).
+Current status: **38 tests passing** (selection, missing evidence/margins, uncertainty filtering, constraints, duplicate IDs, exact `Decimal` budget/quality boundaries, headroom, optional latency limits & missing-latency exclusion, caller allowlists, cached-input pricing & conservative fallback, backwards compatibility, transitive permutation invariance, caller-supplied complexity, optional classifier, dispatch, missing adapters, exception propagation, offline OpenAI Responses API adapter wiring, and HTML documentation checks).
 
-## Limitations & Non-Claims
+## Measuring Full-Route Token Economics (Paired Workloads)
 
-- **Illustrative data only:** bundled prices, limits, and quality records are synthetic examples.
-- **No automatic complexity inference:** callers must supply `complexity` or provide their own `classifier` callback.
-- **Estimates, not enforced spend caps:** `input_tokens` and `output_tokens` are caller-supplied estimates, and `max_cost` is checked only against estimated baseline and headroom costs—it is **not** a provider-side output or spend cap. Actual token usage and billing can differ, so the integrator must enforce hard output/spend limits in its adapter or provider settings as appropriate.
-- **Capabilities filter only:** declared capability tags (such as `"json_mode"`) only filter model selection and do **not** automatically enable provider features; adapters must configure those parameters explicitly in the provider call.
-- **No built-in SDKs, retries, fallbacks, or credentials:** adapter lifecycle, timeouts, retry policies, and fallback orchestration belong in the calling application.
-- **Unmodeled operational factors:** latency, rate limits, prompt caching, batch discounts, streaming, tool loops, and privacy/data-residency rules are out of scope.
-- **Simple linear heuristic:** `score - k * margin` is not a statistical guarantee unless supplied margins are calibrated for the target task distribution.
-- **No novelty or savings claims:** no empirical benchmarks or measured production cost savings are reported.
+Single-call estimated cost is only a narrow routing signal. To evaluate whether a routing policy actually helps your application, compare it against a fixed baseline (e.g., always using your strongest eligible model) on the **same paired workload**:
+
+- **Cost per accepted result:** sum actual billed cost across *all* attempts required to reach an accepted answer, divided by the number of accepted results—not the price of the cheapest single call.
+- **Actual provider token usage:** record billed uncached input tokens, cached input tokens (and actual cache hits/writes), and output tokens returned by the provider response metadata for every step.
+- **Retries, escalations, and failure handling:** include every failed attempt, retry, schema repair, or escalation call triggered by your agent loop.
+- **Elapsed wall-clock latency:** measure end-to-end step and task time (including queueing, retries, and escalations), not just a static per-model `estimated_latency_ms`.
+- **Reviewer / human effort:** track manual review, correction, or re-run time when outputs fail acceptance criteria.
+
+Retries, escalation/fallback, prompt compression, and provider-side caching are **integrator choices** executed outside `router.py`; log them explicitly in your adapters and evaluation harness.
 
 ## Related Work
 
