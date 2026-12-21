@@ -6,11 +6,15 @@ from decimal import Decimal
 import copy
 import itertools
 from pathlib import Path
+import re
+from types import SimpleNamespace
 import unittest
 
 from router import (
+    AgentStepRouter,
     ILLUSTRATIVE_CATALOG,
     compute_buffered_output_tokens,
+    dispatch_step,
     estimate_cost,
     route_request,
 )
@@ -622,13 +626,263 @@ class TestCallerSuppliedComplexity(unittest.TestCase):
         self.assertTrue(any("request.complexity" in err for err in result["input_errors"]))
 
 
+class TestDispatchAndAdapters(unittest.TestCase):
+    def _make_mock_adapters(self, calls: list[tuple[str, object, str]]) -> dict:
+        def make(model_id: str):
+            def adapter(payload, decision):
+                calls.append((model_id, payload, decision["selected"]["model_id"]))
+                return {"model_id": model_id, "echo": payload}
+
+            return adapter
+
+        return {
+            "edge-tiny": make("edge-tiny"),
+            "fast-balanced": make("fast-balanced"),
+            "mid-engineer": make("mid-engineer"),
+        }
+
+    def test_dispatches_low_and_high_complexity_steps_to_mock_adapters(self) -> None:
+        calls: list[tuple[str, object, str]] = []
+        router = AgentStepRouter(ILLUSTRATIVE_CATALOG, self._make_mock_adapters(calls))
+        base = {
+            "task": "extraction",
+            "input_tokens": 2_000,
+            "output_tokens": 400,
+            "output_growth_factor": 1.25,
+            "max_cost": 0.01,
+            "required_capabilities": ["json_mode"],
+        }
+
+        low = router.run_step({**base, "complexity": "low"}, payload={"prompt": "simple"})
+        high = router.run_step({**base, "complexity": "high"}, payload={"prompt": "complex"})
+
+        self.assertEqual(low["status"], "dispatched")
+        self.assertEqual(low["model_id"], "edge-tiny")
+        self.assertTrue(low["adapter_called"])
+        self.assertEqual(low["complexity_source"], "caller")
+        self.assertEqual(low["response"], {"model_id": "edge-tiny", "echo": {"prompt": "simple"}})
+        self.assertEqual(low["decision"]["selected"]["model_id"], "edge-tiny")
+        self.assertIsNone(low["error"])
+
+        self.assertEqual(high["status"], "dispatched")
+        self.assertEqual(high["model_id"], "mid-engineer")
+        self.assertTrue(high["adapter_called"])
+        self.assertEqual(high["complexity_source"], "caller")
+        self.assertEqual(high["response"], {"model_id": "mid-engineer", "echo": {"prompt": "complex"}})
+        self.assertEqual(
+            calls,
+            [
+                ("edge-tiny", {"prompt": "simple"}, "edge-tiny"),
+                ("mid-engineer", {"prompt": "complex"}, "mid-engineer"),
+            ],
+        )
+
+    def test_no_match_does_not_call_any_adapter(self) -> None:
+        calls: list[tuple[str, object, str]] = []
+        outcome = dispatch_step(
+            ILLUSTRATIVE_CATALOG,
+            self._make_mock_adapters(calls),
+            {
+                "task": "extraction",
+                "complexity": "medium",
+                "input_tokens": 2_000,
+                "output_tokens": 600,
+                "output_growth_factor": 1.5,
+                "max_cost": 0.00125,
+                "min_quality": 0.80,
+                "required_capabilities": ["json_mode"],
+            },
+            payload={"prompt": "blocked"},
+        )
+        self.assertEqual(outcome["status"], "no_match")
+        self.assertIsNone(outcome["model_id"])
+        self.assertIsNone(outcome["response"])
+        self.assertFalse(outcome["adapter_called"])
+        self.assertEqual(outcome["decision"]["status"], "no_match")
+        self.assertEqual(calls, [])
+
+    def test_missing_or_non_callable_adapter_does_not_fallback(self) -> None:
+        calls: list[tuple[str, object, str]] = []
+        adapters = {"edge-tiny": self._make_mock_adapters(calls)["edge-tiny"], "mid-engineer": "not-callable"}
+        req = {
+            "task": "extraction",
+            "complexity": "high",
+            "input_tokens": 2_000,
+            "output_tokens": 400,
+            "max_cost": 0.01,
+            "required_capabilities": ["json_mode"],
+        }
+
+        non_callable = dispatch_step(ILLUSTRATIVE_CATALOG, adapters, req, payload={"prompt": "x"})
+        self.assertEqual(non_callable["status"], "missing_adapter")
+        self.assertEqual(non_callable["model_id"], "mid-engineer")
+        self.assertFalse(non_callable["adapter_called"])
+        self.assertIsNone(non_callable["response"])
+        self.assertIn("mid-engineer", non_callable["error"])
+
+        absent = dispatch_step(ILLUSTRATIVE_CATALOG, {}, req, payload={"prompt": "x"})
+        self.assertEqual(absent["status"], "missing_adapter")
+        self.assertEqual(absent["model_id"], "mid-engineer")
+        self.assertFalse(absent["adapter_called"])
+
+        bad_map = dispatch_step(ILLUSTRATIVE_CATALOG, None, req, payload={"prompt": "x"})  # type: ignore[arg-type]
+        self.assertEqual(bad_map["status"], "missing_adapter")
+        self.assertEqual(bad_map["model_id"], "mid-engineer")
+        self.assertFalse(bad_map["adapter_called"])
+        self.assertEqual(calls, [])
+
+    def test_adapter_error_propagates_without_retry_or_fallback(self) -> None:
+        calls: list[str] = []
+
+        def failing_adapter(payload, decision):
+            calls.append("mid-engineer")
+            raise RuntimeError("simulated provider failure")
+
+        def backup_adapter(payload, decision):
+            calls.append("edge-tiny")
+            return "should-not-run"
+
+        with self.assertRaisesRegex(RuntimeError, "simulated provider failure"):
+            dispatch_step(
+                ILLUSTRATIVE_CATALOG,
+                {"mid-engineer": failing_adapter, "edge-tiny": backup_adapter},
+                {
+                    "task": "extraction",
+                    "complexity": "high",
+                    "input_tokens": 2_000,
+                    "output_tokens": 400,
+                    "max_cost": 0.01,
+                    "required_capabilities": ["json_mode"],
+                },
+                payload={"prompt": "boom"},
+            )
+        self.assertEqual(calls, ["mid-engineer"])
+
+    def test_optional_classifier_used_only_when_complexity_omitted(self) -> None:
+        calls: list[tuple[str, object, str]] = []
+        classifier_calls: list[object] = []
+
+        def fake_classifier(payload, request):
+            classifier_calls.append(payload)
+            return "low"
+
+        router = AgentStepRouter(
+            ILLUSTRATIVE_CATALOG,
+            self._make_mock_adapters(calls),
+            classifier=fake_classifier,
+        )
+        base = {
+            "task": "extraction",
+            "input_tokens": 2_000,
+            "output_tokens": 400,
+            "max_cost": 0.01,
+            "required_capabilities": ["json_mode"],
+        }
+
+        # Caller-supplied complexity wins; classifier is NOT called.
+        explicit = router.run_step({**base, "complexity": "high"}, payload={"prompt": "explicit"})
+        self.assertEqual(explicit["model_id"], "mid-engineer")
+        self.assertEqual(explicit["complexity_source"], "caller")
+        self.assertEqual(classifier_calls, [])
+
+        # Omitted complexity delegates to caller-supplied classifier without mutating request.
+        req_copy = copy.deepcopy(base)
+        classified = router.run_step(req_copy, payload={"prompt": "classify-me"})
+        self.assertEqual(classified["model_id"], "edge-tiny")
+        self.assertEqual(classified["complexity_source"], "classifier")
+        self.assertEqual(classifier_calls, [{"prompt": "classify-me"}])
+        self.assertNotIn("complexity", req_copy)
+
+        # Classifier returning invalid tier fails closed without calling any adapter.
+        bad_res = dispatch_step(
+            ILLUSTRATIVE_CATALOG,
+            self._make_mock_adapters(calls),
+            base,
+            payload={"prompt": "bad"},
+            classifier=lambda p, r: "impossible",
+        )
+        self.assertEqual(bad_res["status"], "no_match")
+        self.assertEqual(bad_res["complexity_source"], "classifier")
+        self.assertFalse(bad_res["adapter_called"])
+        self.assertTrue(any("request.complexity" in err for err in bad_res["decision"]["input_errors"]))
+
+    def test_classifier_error_propagates_and_invalid_request_skips_classifier(self) -> None:
+        classifier_called = False
+
+        def exploding_classifier(payload, request):
+            nonlocal classifier_called
+            classifier_called = True
+            raise ValueError("classifier boom")
+
+        # Invalid non-dict request skips classifier and returns no_match cleanly.
+        invalid = dispatch_step(
+            ILLUSTRATIVE_CATALOG,
+            {},
+            None,
+            classifier=exploding_classifier,
+        )
+        self.assertEqual(invalid["status"], "no_match")
+        self.assertFalse(classifier_called)
+        self.assertFalse(invalid["adapter_called"])
+
+        with self.assertRaisesRegex(ValueError, "classifier boom"):
+            dispatch_step(
+                ILLUSTRATIVE_CATALOG,
+                {},
+                {"task": "extraction", "input_tokens": 100, "output_tokens": 50},
+                classifier=exploding_classifier,
+            )
+
+
 class TestDocumentationHtml(unittest.TestCase):
+    def test_readme_openai_responses_adapter_wiring_offline(self) -> None:
+        readme = Path(__file__).with_name("README.md").read_text(encoding="utf-8")
+        match = re.search(
+            r"```python\n(from router import AgentStepRouter\s+def make_openai_adapter[\s\S]*?)```",
+            readme,
+        )
+        self.assertIsNotNone(match, "Expected OpenAI adapter snippet in README.md")
+
+        namespace: dict = {}
+        exec(match.group(1), namespace)
+
+        recorded_calls: list[dict] = []
+
+        class FakeResponses:
+            def create(self, *, model: str, input: str):
+                recorded_calls.append({"model": model, "input": input})
+                return SimpleNamespace(output_text=f"fake-response:{model}")
+
+        fake_client = SimpleNamespace(responses=FakeResponses())
+        low_outcome, high_outcome = namespace["run_with_client"](fake_client)
+
+        small_id = namespace["SMALL_MODEL_ID"]
+        reasoning_id = namespace["REASONING_MODEL_ID"]
+        self.assertEqual(low_outcome["status"], "dispatched")
+        self.assertEqual(low_outcome["model_id"], small_id)
+        self.assertEqual(low_outcome["response"]["output_text"], f"fake-response:{small_id}")
+        self.assertEqual(high_outcome["status"], "dispatched")
+        self.assertEqual(high_outcome["model_id"], reasoning_id)
+        self.assertEqual(high_outcome["response"]["output_text"], f"fake-response:{reasoning_id}")
+        self.assertEqual(
+            recorded_calls,
+            [
+                {"model": small_id, "input": "Extract order_id from: Order #1234 shipped."},
+                {
+                    "model": reasoning_id,
+                    "input": "Reconcile conflicting refund clauses and extract obligations.",
+                },
+            ],
+        )
+
     def test_standalone_html_documents_python_without_js_router(self) -> None:
         html = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
         self.assertIn("https://arxiv.org/abs/2406.18665", html)
         self.assertIn("https://arxiv.org/abs/2605.18796", html)
         self.assertIn("router.py", html)
         self.assertIn("route_request", html)
+        self.assertIn("dispatch_step", html)
+        self.assertIn("AgentStepRouter", html)
         self.assertIn("Illustrative Example Data", html)
         self.assertIn("caller-supplied", html.lower())
         self.assertNotIn("<script", html.lower())

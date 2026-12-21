@@ -280,12 +280,12 @@
 <body>
   <div class="container">
     <header>
-      <h1>Provider-Neutral LLM Routing Prototype (Python)</h1>
+      <h1>Provider-Neutral Python LLM Router &amp; Dispatcher</h1>
       <p>
-        Documentation for <code>router.py</code>: a small, zero-dependency Python module for routing
-        individual agentic AI steps across multiple models using caller-supplied task complexity,
-        quality evidence with an uncertainty margin (LCB), output-growth headroom, and deterministic
-        lowest estimated cost selection.
+        Documentation for <code>router.py</code>: a small, zero-dependency Python module for agentic
+        AI applications that selects an appropriate model per step (cheaper models for low-effort
+        tasks, stronger models for harder steps) and dispatches the call to a caller-supplied
+        adapter callable.
       </p>
       <div class="pill-row">
         <span class="pill accent">Implementation: <code>router.py</code></span>
@@ -311,32 +311,42 @@
       </p>
       <ul>
         <li>
-          <code>router.py</code> &mdash; reusable <code>route_request(catalog, request, options=None)</code>
-          function, helper utilities (<code>compute_buffered_output_tokens</code>,
-          <code>estimate_cost</code>, <code>format_cost</code>), default complexity tiers,
-          <code>ILLUSTRATIVE_CATALOG</code>, and a runnable CLI demo.
+          <code>router.py</code> &mdash; provides <code>route_request</code> (selection only),
+          <code>dispatch_step</code> (select + call matching adapter), <code>AgentStepRouter</code>
+          (convenience wrapper binding catalog, adapters, optional classifier, and options),
+          helper utilities (<code>compute_buffered_output_tokens</code>,
+          <code>estimate_cost</code>, <code>format_cost</code>), <code>ILLUSTRATIVE_CATALOG</code>,
+          and a runnable offline mock-adapter demo.
         </li>
         <li>
           <code>test_router.py</code> &mdash; focused <code>unittest</code> suite covering selection,
-          missing evidence, uncertainty margins, constraints, budget/context/output headroom,
-          deterministic tie-breaking, caller-supplied complexity, and HTML documentation checks.
+          missing evidence, uncertainty margins, constraints, duplicate IDs, budget/context/output
+          headroom, transitive tie-breaking, caller-supplied complexity, optional classifier
+          handling, adapter dispatch, error propagation, and HTML documentation checks.
         </li>
         <li>
           <code>index.html</code> &mdash; this standalone, self-contained HTML documentation page.
         </li>
+        <li>
+          <code>README.md</code> &mdash; practical setup, configuration, adapter integration, and
+          API guide mirroring this document.
+        </li>
       </ul>
       <p>
-        <strong>Caller-supplied complexity:</strong> For agentic workflows, each step calls
-        <code>route_request</code> with an explicit <code>complexity</code> value (<code>"low"</code>,
-        <code>"medium"</code>, or <code>"high"</code>). Complexity is <strong>caller-supplied</strong>,
-        not automatically inferred or classified from prompt text.
+        <strong>Explicit complexity &amp; no hidden inference:</strong> Each agent step passes
+        <code>complexity</code> explicitly (<code>"low"</code>, <code>"medium"</code>, or
+        <code>"high"</code>). Complexity is <strong>caller-supplied</strong> unless the caller
+        explicitly provides a <code>classifier(payload, request)</code> callable &mdash; and even
+        then, the classifier only runs when <code>request["complexity"]</code> is omitted/empty.
+        Returned envelopes record <code>complexity_source</code> (<code>"caller"</code>,
+        <code>"classifier"</code>, or <code>"none"</code>).
       </p>
     </section>
 
     <section class="card">
       <h2>Policy Formula &amp; Deterministic Selection</h2>
       <p>
-        The policy (<code>lcb-headroom-min-cost v1.1.0</code>) qualifies models strictly before
+        The policy (<code>lcb-headroom-min-cost v1.2.0</code>) qualifies models strictly before
         ranking them with a transitive, exact-arithmetic sort key. It collects <em>every</em> failed
         check per model and returns <code>status="no_match"</code> with <code>selected=None</code>
         rather than silently relaxing constraints or substituting missing evidence.
@@ -410,10 +420,38 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
     </section>
 
     <section class="card">
-      <h2>Example Results from <code>python3 router.py</code></h2>
+      <h2>Dispatch API &amp; Guarantees</h2>
       <p>
-        Output recorded directly from running <code>python3 router.py</code> against
-        <code>ILLUSTRATIVE_CATALOG</code> (<code>task="extraction"</code>,
+        Use <code>dispatch_step(catalog, adapters, request, *, payload=None, classifier=None, options=None)</code>
+        or the thin <code>AgentStepRouter(catalog, adapters, classifier=None, options=None)</code>
+        wrapper to both select a model and invoke its registered adapter callable
+        <code>adapter(payload, decision)</code>.
+      </p>
+      <ul>
+        <li><strong>Provider-neutral adapter contract:</strong> <code>adapters</code> maps each <code>model_id</code> to a callable <code>(payload, decision) -&gt; response</code>. Wrap any provider SDK or local model behind that callable; <code>router.py</code> holds no SDKs, network calls, or credentials.</li>
+        <li><strong>No match never calls a model:</strong> when routing returns <code>status="no_match"</code> (or validation fails, including an invalid classifier return value), <code>dispatch_step</code> returns <code>status="no_match"</code>, <code>adapter_called=False</code>, and <code>response=None</code>.</li>
+        <li><strong>Missing adapter never falls back:</strong> if the selected <code>model_id</code> has no callable entry in <code>adapters</code> (or <code>adapters</code> is not a mapping), <code>dispatch_step</code> returns <code>status="missing_adapter"</code>, <code>adapter_called=False</code>, and invokes no other model.</li>
+        <li><strong>Errors propagate directly:</strong> no automatic retries, silent catching, or implicit fallback occur if the selected adapter or optional classifier raises an exception.</li>
+      </ul>
+      <div class="formula-block">
+# dispatch_step / AgentStepRouter.run_step return envelope
+{
+    "status":            "dispatched" | "no_match" | "missing_adapter",
+    "model_id":          str | None,
+    "response":          Any,                   # adapter return value when dispatched, else None
+    "adapter_called":    bool,
+    "complexity_source": "caller" | "classifier" | "none",
+    "decision":          dict,                  # full output from route_request(...)
+    "error":             str | None,
+}
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Offline Mock Demo Output (<code>python3 router.py</code>)</h2>
+      <p>
+        Output recorded directly from running <code>python3 router.py</code> using local mock
+        adapters against <code>ILLUSTRATIVE_CATALOG</code> (<code>task="extraction"</code>,
         <code>input_tokens=2000</code>, <code>output_tokens=400</code>,
         <code>output_growth_factor=1.25</code>, <code>max_cost=0.01</code>,
         <code>required_capabilities=["json_mode"]</code> unless noted):
@@ -423,45 +461,37 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
           <thead>
             <tr>
               <th>Scenario</th>
-              <th>Outcome</th>
+              <th>Dispatch Status</th>
               <th class="num">Est. Cost</th>
               <th class="num">Headroom Cost</th>
               <th class="num">Quality LCB</th>
-              <th>Key Exclusions</th>
+              <th>Observed Result / Response</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td>Simple step (<code>complexity="low"</code>)</td>
-              <td><span class="badge ok">edge-tiny</span></td>
+              <td><span class="badge ok">dispatched: edge-tiny</span></td>
               <td class="num">$0.000256</td>
               <td class="num">$0.000280</td>
               <td class="num">0.730</td>
-              <td>5/7 qualified; <code>unverified-beta</code> missing margin; <code>frontier-max</code> over budget</td>
+              <td><code>[mock-small-fast]</code> handled prompt; <code>complexity_source=caller</code></td>
             </tr>
             <tr>
-              <td>Medium step (<code>complexity="medium"</code>, <code>k=1</code>)</td>
-              <td><span class="badge ok">fast-balanced</span></td>
+              <td>Medium step (<code>complexity="medium"</code>)</td>
+              <td><span class="badge ok">dispatched: fast-balanced</span></td>
               <td class="num">$0.000900</td>
               <td class="num">$0.001000</td>
               <td class="num">0.850</td>
-              <td>3/7 qualified; <code>edge-tiny</code> &amp; <code>noisy-bargain</code> fail LCB &ge; 0.78</td>
+              <td><code>[mock-balanced]</code> handled prompt; filters out <code>edge-tiny</code> &amp; <code>noisy-bargain</code></td>
             </tr>
             <tr>
               <td>Complex step (<code>complexity="high"</code>)</td>
-              <td><span class="badge ok">mid-engineer</span></td>
+              <td><span class="badge ok">dispatched: mid-engineer</span></td>
               <td class="num">$0.004320</td>
               <td class="num">$0.004800</td>
               <td class="num">0.900</td>
-              <td>1/7 qualified; <code>fast-balanced</code> &amp; <code>long-reader</code> lack <code>reasoning</code></td>
-            </tr>
-            <tr>
-              <td>Medium step, raw score (<code>k=0</code>)</td>
-              <td><span class="badge ok">edge-tiny</span></td>
-              <td class="num">$0.000256</td>
-              <td class="num">$0.000280</td>
-              <td class="num">0.780</td>
-              <td>Shows why <code>k &gt; 0</code> matters: raw <code>0.78</code> passes without margin penalty</td>
+              <td><code>[mock-reasoning]</code> handled prompt; requires <code>reasoning</code> + LCB &ge; 0.85</td>
             </tr>
             <tr>
               <td>Headroom squeeze (<code>out=600</code>, <code>1.5x</code>, <code>max=$0.00125</code>, <code>min_q=0.80</code>)</td>
@@ -469,11 +499,23 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
               <td class="num">&mdash;</td>
               <td class="num">&mdash;</td>
               <td class="num">&mdash;</td>
-              <td><code>fast-balanced</code> excluded for <code>budget_headroom_exceeded</code>; never relaxed</td>
+              <td><code>adapter_called=False</code>; <code>fast-balanced</code> hit <code>budget_headroom_exceeded</code></td>
+            </tr>
+            <tr>
+              <td>Missing adapter (only <code>edge-tiny</code> registered, <code>complexity="high"</code>)</td>
+              <td><span class="badge err">missing_adapter</span></td>
+              <td class="num">&mdash;</td>
+              <td class="num">&mdash;</td>
+              <td class="num">&mdash;</td>
+              <td>Selected <code>mid-engineer</code>, <code>adapter_called=False</code>, no fallback to <code>edge-tiny</code></td>
             </tr>
           </tbody>
         </table>
       </div>
+      <p>
+        Final mock adapter call counts printed by the demo:
+        <code>{'edge-tiny': 1, 'fast-balanced': 1, 'mid-engineer': 1}</code>.
+      </p>
     </section>
 
     <div class="two-col">
@@ -514,28 +556,40 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
       <section class="card">
         <h2>Accurate Python Usage Example</h2>
         <p>Import directly from <code>router.py</code> with zero external dependencies:</p>
-        <pre>from router import ILLUSTRATIVE_CATALOG, format_cost, route_request
+        <pre>from router import AgentStepRouter, ILLUSTRATIVE_CATALOG, format_cost
 
-step_request = {
-    "task": "extraction",
-    "complexity": "high",  # caller-supplied per agent step
-    "input_tokens": 2_000,
-    "output_tokens": 400,
-    "output_growth_factor": 1.25,
-    "max_cost": 0.01,
-    "required_capabilities": ["json_mode"],
+def make_mock(model_id):
+    def call(payload, decision):
+        return {"model": model_id, "text": f"[{model_id}] {payload['prompt']}"}
+    return call
+
+adapters = {
+    "edge-tiny": make_mock("edge-tiny"),
+    "fast-balanced": make_mock("fast-balanced"),
+    "mid-engineer": make_mock("mid-engineer"),
 }
 
-result = route_request(ILLUSTRATIVE_CATALOG, step_request)
+router = AgentStepRouter(ILLUSTRATIVE_CATALOG, adapters)
 
-if result["status"] == "selected":
-    sel = result["selected"]
-    print(sel["model_id"], format_cost(sel["estimated_cost"]), f"{sel['effective_quality']:.3f}")
+outcome = router.run_step(
+    {
+        "task": "extraction",
+        "complexity": "high",  # caller-supplied per agent step
+        "input_tokens": 2_000,
+        "output_tokens": 400,
+        "output_growth_factor": 1.25,
+        "max_cost": 0.01,
+        "required_capabilities": ["json_mode"],
+    },
+    payload={"prompt": "Extract obligations from conflicting clauses."},
+)
+
+if outcome["status"] == "dispatched":
+    sel = outcome["decision"]["selected"]
+    print(outcome["model_id"], format_cost(sel["estimated_cost"]), outcome["response"]["text"])
 else:
-    print("No match:", result["reason"])
-    for item in result["excluded"]:
-        print(" ", item["model_id"], [ex["code"] for ex in item["exclusions"]])</pre>
-        <h3>Run Demo &amp; Tests</h3>
+    print(outcome["status"], outcome["error"])</pre>
+        <h3>Run Offline Demo &amp; Tests</h3>
         <pre>python3 router.py
 python3 -m unittest -v test_router.py</pre>
       </section>
@@ -548,8 +602,10 @@ python3 -m unittest -v test_router.py</pre>
         <h2>Limitations &amp; Non-Claims</h2>
         <ul>
           <li><strong>Illustrative data only:</strong> bundled catalog prices, limits, and quality records are synthetic examples.</li>
-          <li><strong>Caller-supplied complexity:</strong> this module does not inspect prompts, run classifiers, or infer task difficulty automatically.</li>
-          <li><strong>Static estimates:</strong> relies on caller-supplied token counts and offline quality/uncertainty records.</li>
+          <li><strong>Caller-supplied complexity:</strong> this module does not inspect prompts or infer task difficulty on its own. An optional <code>classifier(payload, request)</code> callback is only invoked when the caller omits <code>complexity</code>.</li>
+          <li><strong>No built-in provider SDKs, retries, or fallbacks:</strong> callers supply adapter callables, credentials, timeout handling, retry policy, and fallback orchestration outside this module.</li>
+          <li><strong>Estimates, not enforced spend caps:</strong> <code>input_tokens</code> and <code>output_tokens</code> are caller-supplied estimates, and <code>max_cost</code> is checked only against estimated baseline and headroom costs &mdash; it is <strong>not</strong> an enforced provider-side output or spend cap. Actual usage and billing can differ; the integrator must enforce hard limits in its adapter or provider settings as appropriate.</li>
+          <li><strong>Capabilities filter only:</strong> declared capability tags (such as <code>"json_mode"</code>) only filter model selection and do <strong>not</strong> automatically activate provider features; adapters must configure them explicitly in the provider request.</li>
           <li><strong>Unmodeled operational factors:</strong> latency, rate limits, prompt caching, batch discounts, streaming, retries, tool loops, and privacy/residency policies are out of scope.</li>
           <li><strong>Simple linear penalty:</strong> <code>score - k * margin</code> is a transparent heuristic, not a statistical guarantee unless supplied margins are calibrated for the target workload.</li>
           <li><strong>No novelty or savings claims:</strong> no empirical benchmarks or measured production savings are claimed.</li>
@@ -577,7 +633,7 @@ python3 -m unittest -v test_router.py</pre>
     </div>
 
     <footer>
-      <span>Policy: <code>lcb-headroom-min-cost v1.1.0</code></span>
+      <span>Policy: <code>lcb-headroom-min-cost v1.2.0</code></span>
       <span>Standalone documentation for <code>router.py</code> &middot; No JavaScript</span>
     </footer>
   </div>

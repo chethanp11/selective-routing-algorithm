@@ -1,13 +1,25 @@
-"""Provider-neutral, deterministic LLM routing prototype for agentic steps.
+"""Provider-neutral LLM step router and dispatcher for agentic AI applications.
+
+Routes low-effort agent steps to smaller, cheaper qualifying models and harder
+steps to more capable models, then dispatches each selected step to a
+caller-supplied adapter callable.
 
 Policy: LCB + Headroom Min-Cost (`lcb-headroom-min-cost`)
-1. Caller supplies task complexity per agent step (never inferred from prompts).
-2. Qualify models against catalog validity, complexity eligibility, capabilities,
-   context/output limits with output-growth headroom, quality evidence with an
-   uncertainty margin (lower confidence bound), and budget headroom.
-3. Choose the lowest estimated baseline cost deterministically using a fixed
-   tie-break chain. Collect every exclusion reason and return ``status="no_match"``
-   rather than silently relaxing constraints.
+1. Task complexity is explicit and caller-supplied per agent step unless the
+   caller supplies a `classifier` callable; complexity is never inferred here.
+2. Qualify models against catalog validity (including unique model IDs),
+   complexity eligibility, capabilities, context/output limits with output-growth
+   headroom, quality evidence with an uncertainty margin (lower confidence bound),
+   and budget headroom.
+3. Choose the lowest exact estimated baseline cost deterministically using a
+   strict, transitive tuple sort key. Collect every exclusion reason and return
+   ``status="no_match"`` rather than silently relaxing constraints.
+
+Dispatch guarantees:
+- No live provider calls, credentials, external dependencies, implicit fallback,
+  or automatic retries.
+- Missing adapters and ``no_match`` decisions never invoke any model callable.
+- Exceptions raised by caller-supplied adapters or classifiers propagate directly.
 
 All values in ``ILLUSTRATIVE_CATALOG`` are synthetic examples for demonstration
 only — not live provider pricing or verified benchmark scores.
@@ -15,12 +27,13 @@ only — not live provider pricing or verified benchmark scores.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 import math
 from typing import Any
 
 POLICY_NAME = "lcb-headroom-min-cost"
-POLICY_VERSION = "1.1.0"
+POLICY_VERSION = "1.2.0"
 
 DEFAULT_COMPLEXITY_REQUIREMENTS: dict[str, dict[str, Any]] = {
     "low": {"min_quality": 0.70, "required_capabilities": ()},
@@ -778,10 +791,146 @@ def route_request(
     }
 
 
+def dispatch_step(
+    catalog: Any,
+    adapters: Mapping[str, Callable[[Any, dict[str, Any]], Any]],
+    request: Any,
+    *,
+    payload: Any = None,
+    classifier: Callable[[Any, dict[str, Any]], Any] | None = None,
+    options: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Select a qualifying model and invoke its caller-supplied adapter callable.
+
+    Task complexity remains explicit and caller-supplied. Only when
+    ``request["complexity"]`` is omitted/empty *and* a ``classifier`` callable is
+    provided is ``classifier(payload, request)`` invoked to supply it.
+
+    No implicit fallback, retry, or exception swallowing is performed:
+    - ``no_match`` and ``missing_adapter`` return without calling any model.
+    - Exceptions from ``classifier`` or the selected adapter propagate directly.
+    """
+    effective_request = request
+    complexity_source = "none"
+
+    if isinstance(request, dict):
+        caller_complexity = request.get("complexity")
+        if caller_complexity is not None and caller_complexity != "":
+            complexity_source = "caller"
+        elif classifier is not None:
+            classified = classifier(payload, request)
+            complexity_source = "classifier"
+            effective_request = {**request, "complexity": classified}
+
+    decision = route_request(catalog, effective_request, options=options)
+
+    if decision["status"] != "selected" or decision["selected"] is None:
+        return {
+            "status": "no_match",
+            "model_id": None,
+            "response": None,
+            "adapter_called": False,
+            "complexity_source": complexity_source,
+            "decision": decision,
+            "error": decision["reason"],
+        }
+
+    model_id = decision["selected"]["model_id"]
+    if not isinstance(adapters, Mapping):
+        return {
+            "status": "missing_adapter",
+            "model_id": model_id,
+            "response": None,
+            "adapter_called": False,
+            "complexity_source": complexity_source,
+            "decision": decision,
+            "error": "adapters must be a mapping of model_id -> callable.",
+        }
+
+    adapter = adapters.get(model_id)
+    if not callable(adapter):
+        return {
+            "status": "missing_adapter",
+            "model_id": model_id,
+            "response": None,
+            "adapter_called": False,
+            "complexity_source": complexity_source,
+            "decision": decision,
+            "error": f'No callable adapter registered for selected model "{model_id}".',
+        }
+
+    # Intentionally unguarded: adapter errors propagate with no fallback or retry.
+    response = adapter(payload, decision)
+    return {
+        "status": "dispatched",
+        "model_id": model_id,
+        "response": response,
+        "adapter_called": True,
+        "complexity_source": complexity_source,
+        "decision": decision,
+        "error": None,
+    }
+
+
+class AgentStepRouter:
+    """Thin reusable wrapper binding a model catalog and provider adapters."""
+
+    def __init__(
+        self,
+        catalog: Any,
+        adapters: Mapping[str, Callable[[Any, dict[str, Any]], Any]],
+        *,
+        classifier: Callable[[Any, dict[str, Any]], Any] | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> None:
+        self.catalog = catalog
+        self.adapters = adapters
+        self.classifier = classifier
+        self.options = options
+
+    def route(self, request: Any) -> dict[str, Any]:
+        """Select a qualifying model without invoking any adapter."""
+        return route_request(self.catalog, request, options=self.options)
+
+    def run_step(self, request: Any, payload: Any = None) -> dict[str, Any]:
+        """Route a single agent step and dispatch it to the selected adapter."""
+        return dispatch_step(
+            self.catalog,
+            self.adapters,
+            request,
+            payload=payload,
+            classifier=self.classifier,
+            options=self.options,
+        )
+
+
 def _run_demo() -> None:
+    call_counts: dict[str, int] = {}
+
+    def make_mock_adapter(model_id: str, style: str) -> Callable[[Any, dict[str, Any]], dict[str, Any]]:
+        def adapter(payload: Any, decision: dict[str, Any]) -> dict[str, Any]:
+            call_counts[model_id] = call_counts.get(model_id, 0) + 1
+            sel = decision["selected"]
+            prompt = payload.get("prompt", "") if isinstance(payload, dict) else str(payload)
+            return {
+                "model_id": model_id,
+                "mock_output": f"[{style}] handled prompt: {prompt}",
+                "estimated_cost": sel["estimated_cost"],
+            }
+
+        return adapter
+
+    mock_adapters = {
+        "edge-tiny": make_mock_adapter("edge-tiny", "mock-small-fast"),
+        "fast-balanced": make_mock_adapter("fast-balanced", "mock-balanced"),
+        "mid-engineer": make_mock_adapter("mid-engineer", "mock-reasoning"),
+    }
+
+    router = AgentStepRouter(ILLUSTRATIVE_CATALOG, mock_adapters)
+
     scenarios = [
         (
-            "Simple agent step (complexity='low')",
+            "Simple agent step (caller complexity='low')",
             {
                 "task": "extraction",
                 "complexity": "low",
@@ -791,9 +940,10 @@ def _run_demo() -> None:
                 "max_cost": 0.01,
                 "required_capabilities": ["json_mode"],
             },
+            {"prompt": "Extract order_id and total from this receipt."},
         ),
         (
-            "Medium agent step (complexity='medium', LCB filters noise)",
+            "Medium agent step (caller complexity='medium', LCB filters noise)",
             {
                 "task": "extraction",
                 "complexity": "medium",
@@ -803,9 +953,10 @@ def _run_demo() -> None:
                 "max_cost": 0.01,
                 "required_capabilities": ["json_mode"],
             },
+            {"prompt": "Extract structured line items with tax validation."},
         ),
         (
-            "Complex agent step (complexity='high', adds reasoning)",
+            "Complex agent step (caller complexity='high', adds reasoning)",
             {
                 "task": "extraction",
                 "complexity": "high",
@@ -815,22 +966,10 @@ def _run_demo() -> None:
                 "max_cost": 0.01,
                 "required_capabilities": ["json_mode"],
             },
+            {"prompt": "Reconcile conflicting clauses and extract obligations."},
         ),
         (
-            "Medium step with k=0 (raw score, ignores uncertainty)",
-            {
-                "task": "extraction",
-                "complexity": "medium",
-                "input_tokens": 2_000,
-                "output_tokens": 400,
-                "output_growth_factor": 1.25,
-                "max_cost": 0.01,
-                "uncertainty_multiplier": 0,
-                "required_capabilities": ["json_mode"],
-            },
-        ),
-        (
-            "Headroom squeeze (baseline passes, growth exceeds budget)",
+            "Headroom squeeze (no_match — no adapter called)",
             {
                 "task": "extraction",
                 "complexity": "medium",
@@ -841,26 +980,57 @@ def _run_demo() -> None:
                 "min_quality": 0.80,
                 "required_capabilities": ["json_mode"],
             },
+            {"prompt": "Should never reach any mock adapter."},
         ),
     ]
 
-    print(f"Policy: {POLICY_NAME} v{POLICY_VERSION} (ILLUSTRATIVE DATA ONLY)\n")
-    for title, req in scenarios:
-        res = route_request(ILLUSTRATIVE_CATALOG, req)
+    print(f"Policy: {POLICY_NAME} v{POLICY_VERSION} (OFFLINE MOCK DEMO — ILLUSTRATIVE DATA)\n")
+    for title, req, payload in scenarios:
+        outcome = router.run_step(req, payload=payload)
+        dec = outcome["decision"]
         print(f"=== {title} ===")
-        if res["status"] == "selected":
-            sel = res["selected"]
+        if outcome["status"] == "dispatched":
+            sel = dec["selected"]
             print(
-                f"  SELECTED: {sel['model_id']} | est={format_cost(sel['estimated_cost'])} "
+                f"  STATUS: dispatched | model={outcome['model_id']} "
+                f"| complexity_source={outcome['complexity_source']} "
+                f"| est={format_cost(sel['estimated_cost'])} "
                 f"| headroom={format_cost(sel['headroom_cost'])} "
-                f"| LCB={sel['effective_quality']:.3f} | qualified={len(res['qualified'])}/{len(res['candidates'])}"
+                f"| LCB={sel['effective_quality']:.3f}"
             )
+            print(f"  RESPONSE: {outcome['response']['mock_output']}")
         else:
-            print(f"  NO MATCH: {res['reason']}")
-        for item in res["excluded"]:
+            print(
+                f"  STATUS: {outcome['status']} | adapter_called={outcome['adapter_called']} "
+                f"| {outcome['error']}"
+            )
+        for item in dec["excluded"]:
             codes = ", ".join(ex["code"] for ex in item["exclusions"])
             print(f"    excluded {item['model_id']}: {codes}")
         print()
+
+    # Demonstrate missing_adapter (no fallback to another model)
+    incomplete_router = AgentStepRouter(
+        ILLUSTRATIVE_CATALOG,
+        {"edge-tiny": mock_adapters["edge-tiny"]},
+    )
+    missing_outcome = incomplete_router.run_step(
+        {
+            "task": "extraction",
+            "complexity": "high",
+            "input_tokens": 2_000,
+            "output_tokens": 400,
+            "max_cost": 0.01,
+            "required_capabilities": ["json_mode"],
+        },
+        payload={"prompt": "Must not fall back to edge-tiny."},
+    )
+    print("=== Missing adapter (selected mid-engineer, no fallback) ===")
+    print(
+        f"  STATUS: {missing_outcome['status']} | selected={missing_outcome['model_id']} "
+        f"| adapter_called={missing_outcome['adapter_called']} | {missing_outcome['error']}"
+    )
+    print(f"\nMock adapter call counts: {call_counts}")
 
 
 if __name__ == "__main__":
