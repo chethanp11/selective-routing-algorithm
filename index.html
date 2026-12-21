@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Provider-Neutral Python LLM Routing Prototype — Documentation</title>
+  <style>
+    :root {
+      --bg: #f6f7f8;
+      --surface: #ffffff;
+      --surface-muted: #f0f2f4;
+      --border: #d8dee4;
+      --text: #161d24;
+      --text-muted: #4d5b68;
+      --text-subtle: #667380;
+      --accent: #0f5f73;
+      --accent-soft: #e6f2f5;
+      --accent-border: #b5d8e0;
+      --ok: #14633e;
+      --ok-bg: #e8f5ee;
+      --ok-border: #9fd1b8;
+      --warn: #8a4b08;
+      --warn-bg: #fef4e6;
+      --warn-border: #f0c98e;
+      --err: #9e2a2b;
+      --err-bg: #fdeeee;
+      --err-border: #e9b1b2;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --radius: 10px;
+      --radius-sm: 6px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      font-size: 14.5px;
+      line-height: 1.55;
+      color: var(--text);
+      background: var(--bg);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    a:hover {
+      color: #093f4d;
+    }
+
+    code, pre {
+      font-family: var(--mono);
+      font-size: 12.5px;
+    }
+
+    code {
+      background: var(--surface-muted);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    pre {
+      margin: 10px 0 0;
+      padding: 14px 16px;
+      background: #141b22;
+      color: #e6edf3;
+      border-radius: var(--radius-sm);
+      overflow-x: auto;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    header {
+      padding-bottom: 18px;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    header h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    header p {
+      margin: 0 0 12px;
+      color: var(--text-muted);
+      max-width: 72ch;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pill {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+    }
+
+    .pill.accent {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent-border);
+    }
+
+    .pill.illustrative {
+      background: var(--warn-bg);
+      color: var(--warn);
+      border-color: var(--warn-border);
+    }
+
+    .notice {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: #6b3a05;
+      border-radius: var(--radius-sm);
+      padding: 11px 14px;
+      margin-bottom: 20px;
+      font-size: 13.5px;
+    }
+
+    .notice strong {
+      color: var(--warn);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      margin-bottom: 16px;
+    }
+
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 17px;
+      font-weight: 660;
+      letter-spacing: -0.01em;
+    }
+
+    .card h3 {
+      margin: 16px 0 6px;
+      font-size: 14px;
+      font-weight: 650;
+      color: var(--text);
+    }
+
+    .card p {
+      margin: 0 0 10px;
+      color: var(--text-muted);
+    }
+
+    .card ul, .card ol {
+      margin: 0 0 10px;
+      padding-left: 20px;
+      color: var(--text-muted);
+    }
+
+    .card li {
+      margin-bottom: 5px;
+    }
+
+    .formula-block {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.65;
+      color: var(--text);
+      overflow-x: auto;
+      margin: 10px 0 12px;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      margin-top: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      font-size: 11.5px;
+      font-weight: 650;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-muted);
+      background: var(--surface-muted);
+      white-space: nowrap;
+    }
+
+    .num {
+      font-family: var(--mono);
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .badge {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 650;
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .badge.ok {
+      background: var(--ok-bg);
+      color: var(--ok);
+      border: 1px solid var(--ok-border);
+    }
+
+    .badge.err {
+      background: var(--err-bg);
+      color: var(--err);
+      border: 1px solid var(--err-border);
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+    }
+
+    .two-col > .card {
+      margin-bottom: 0;
+    }
+
+    .spacer {
+      height: 16px;
+    }
+
+    footer {
+      margin-top: 24px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Provider-Neutral LLM Routing Prototype (Python)</h1>
+      <p>
+        Documentation for <code>router.py</code>: a small, zero-dependency Python module for routing
+        individual agentic AI steps across multiple models using caller-supplied task complexity,
+        quality evidence with an uncertainty margin (LCB), output-growth headroom, and deterministic
+        lowest estimated cost selection.
+      </p>
+      <div class="pill-row">
+        <span class="pill accent">Implementation: <code>router.py</code></span>
+        <span class="pill accent">Tests: <code>test_router.py</code></span>
+        <span class="pill">Static HTML &middot; No JS router</span>
+        <span class="pill illustrative">Illustrative data only</span>
+      </div>
+    </header>
+
+    <div class="notice" role="note">
+      <strong>Illustrative Example Data:</strong> All model identifiers, prices, context limits,
+      capabilities, and quality evidence in <code>ILLUSTRATIVE_CATALOG</code> inside
+      <code>router.py</code> are synthetic placeholders created to demonstrate the routing policy.
+      They are not live provider pricing or verified benchmark scores, and this repository makes no
+      claim of measured cost savings or verified novelty.
+    </div>
+
+    <section class="card">
+      <h2>Overview &amp; Repository Contents</h2>
+      <p>
+        This repository keeps the routing logic strictly in Python (no duplicate JavaScript router)
+        using only the Python standard library:
+      </p>
+      <ul>
+        <li>
+          <code>router.py</code> &mdash; reusable <code>route_request(catalog, request, options=None)</code>
+          function, helper utilities (<code>compute_buffered_output_tokens</code>,
+          <code>estimate_cost</code>, <code>format_cost</code>), default complexity tiers,
+          <code>ILLUSTRATIVE_CATALOG</code>, and a runnable CLI demo.
+        </li>
+        <li>
+          <code>test_router.py</code> &mdash; focused <code>unittest</code> suite covering selection,
+          missing evidence, uncertainty margins, constraints, budget/context/output headroom,
+          deterministic tie-breaking, caller-supplied complexity, and HTML documentation checks.
+        </li>
+        <li>
+          <code>index.html</code> &mdash; this standalone, self-contained HTML documentation page.
+        </li>
+      </ul>
+      <p>
+        <strong>Caller-supplied complexity:</strong> For agentic workflows, each step calls
+        <code>route_request</code> with an explicit <code>complexity</code> value (<code>"low"</code>,
+        <code>"medium"</code>, or <code>"high"</code>). Complexity is <strong>caller-supplied</strong>,
+        not automatically inferred or classified from prompt text.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>Policy Formula &amp; Deterministic Selection</h2>
+      <p>
+        The policy (<code>lcb-headroom-min-cost v1.1.0</code>) qualifies models strictly before
+        ranking them with a transitive, exact-arithmetic sort key. It collects <em>every</em> failed
+        check per model and returns <code>status="no_match"</code> with <code>selected=None</code>
+        rather than silently relaxing constraints or substituting missing evidence.
+      </p>
+      <div class="formula-block">
+buffered_output_tokens = ceil(Decimal(output_tokens) * Decimal(output_growth_factor))
+effective_min_quality  = max(request.min_quality, complexity_tier.min_quality)  # when either is set
+effective_capabilities = union(request.required_capabilities, complexity_tier.required_capabilities)
+estimated_cost         = (Decimal(input_tokens) * Decimal(input_price_per_1m) + Decimal(output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
+headroom_cost          = (Decimal(input_tokens) * Decimal(input_price_per_1m) + Decimal(buffered_output_tokens) * Decimal(output_price_per_1m)) / 1,000,000
+effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_multiplier) * Decimal(margin))  # LCB
+      </div>
+
+      <h3>Default Complexity Tiers (<code>DEFAULT_COMPLEXITY_REQUIREMENTS</code>)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th><code>complexity</code></th>
+              <th class="num"><code>min_quality</code> (LCB)</th>
+              <th><code>required_capabilities</code></th>
+              <th>Typical caller use</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>"low"</code></td>
+              <td class="num">0.70</td>
+              <td><code>()</code></td>
+              <td>Simple formatting, extraction, or classification steps</td>
+            </tr>
+            <tr>
+              <td><code>"medium"</code></td>
+              <td class="num">0.78</td>
+              <td><code>()</code></td>
+              <td>Standard synthesis or structured tool steps</td>
+            </tr>
+            <tr>
+              <td><code>"high"</code></td>
+              <td class="num">0.85</td>
+              <td><code>("reasoning",)</code></td>
+              <td>Complex planning, verification, or multi-step reasoning</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Qualification Gates (all failures recorded)</h3>
+      <ol>
+        <li><strong>Catalog validity &amp; enabled state</strong>: unique non-empty string <code>id</code> across the catalog (duplicate IDs &mdash; including whitespace-trimmed collisions &mdash; are rejected deterministically with <code>status="no_match"</code> and <code>input_errors</code>), finite non-negative prices (rejects booleans), positive <code>context_limit</code>, optional positive <code>max_output_tokens</code>, optional <code>supported_complexities</code>, and <code>enabled is not False</code>.</li>
+        <li><strong>Complexity eligibility</strong>: when <code>request["complexity"]</code> is supplied and a model defines <code>supported_complexities</code>, the tier must be listed (otherwise excluded with <code>complexity_not_supported</code>).</li>
+        <li><strong>Capabilities</strong>: every tag in <code>effective_capabilities</code> must be present in <code>model["capabilities"]</code>.</li>
+        <li><strong>Context &amp; output headroom</strong>: both baseline and buffered totals must fit within <code>context_limit</code> (and within <code>max_output_tokens</code> when provided).</li>
+        <li><strong>Quality evidence &amp; uncertainty margin</strong> (when <code>effective_min_quality is not None</code> or <code>options["require_quality_evidence"] is True</code>): requires an exact <code>model["quality"][request["task"]]</code> entry with finite <code>score in [0, 1]</code> and finite <code>margin &gt;= 0</code> (no fallback to another task or zero margin), and <code>effective_quality &gt;= effective_min_quality</code>.</li>
+        <li><strong>Budget headroom</strong> (when <code>request["max_cost"] is not None</code>): strictly requires both <code>estimated_cost &lt;= max_cost</code> and <code>headroom_cost &lt;= max_cost</code> using exact <code>Decimal</code> arithmetic (no tolerance epsilon relaxing budgets or quality thresholds). Passing baseline cost but exceeding growth headroom is reported specifically as <code>budget_headroom_exceeded</code>.</li>
+      </ol>
+
+      <h3>Transitive Ranking &amp; Tie-Break Order (among qualified models)</h3>
+      <p>
+        Qualified models are sorted using a single exact tuple key (strict total order given
+        enforced unique <code>model_id</code>s &mdash; no pairwise tolerance comparisons, so
+        ranking is transitive and invariant to catalog ordering):
+      </p>
+      <ol>
+        <li>Lowest exact <code>estimated_cost</code> (<code>Decimal</code>)</li>
+        <li>Lowest exact <code>headroom_cost</code> (<code>Decimal</code>; favors lower output-growth exposure)</li>
+        <li>Known <code>effective_quality</code> ahead of <code>None</code>, then highest exact <code>effective_quality</code> (<code>Decimal</code>)</li>
+        <li>Highest <code>context_limit</code></li>
+        <li>Ascending lexicographical <code>model_id</code></li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2>Example Results from <code>python3 router.py</code></h2>
+      <p>
+        Output recorded directly from running <code>python3 router.py</code> against
+        <code>ILLUSTRATIVE_CATALOG</code> (<code>task="extraction"</code>,
+        <code>input_tokens=2000</code>, <code>output_tokens=400</code>,
+        <code>output_growth_factor=1.25</code>, <code>max_cost=0.01</code>,
+        <code>required_capabilities=["json_mode"]</code> unless noted):
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Scenario</th>
+              <th>Outcome</th>
+              <th class="num">Est. Cost</th>
+              <th class="num">Headroom Cost</th>
+              <th class="num">Quality LCB</th>
+              <th>Key Exclusions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Simple step (<code>complexity="low"</code>)</td>
+              <td><span class="badge ok">edge-tiny</span></td>
+              <td class="num">$0.000256</td>
+              <td class="num">$0.000280</td>
+              <td class="num">0.730</td>
+              <td>5/7 qualified; <code>unverified-beta</code> missing margin; <code>frontier-max</code> over budget</td>
+            </tr>
+            <tr>
+              <td>Medium step (<code>complexity="medium"</code>, <code>k=1</code>)</td>
+              <td><span class="badge ok">fast-balanced</span></td>
+              <td class="num">$0.000900</td>
+              <td class="num">$0.001000</td>
+              <td class="num">0.850</td>
+              <td>3/7 qualified; <code>edge-tiny</code> &amp; <code>noisy-bargain</code> fail LCB &ge; 0.78</td>
+            </tr>
+            <tr>
+              <td>Complex step (<code>complexity="high"</code>)</td>
+              <td><span class="badge ok">mid-engineer</span></td>
+              <td class="num">$0.004320</td>
+              <td class="num">$0.004800</td>
+              <td class="num">0.900</td>
+              <td>1/7 qualified; <code>fast-balanced</code> &amp; <code>long-reader</code> lack <code>reasoning</code></td>
+            </tr>
+            <tr>
+              <td>Medium step, raw score (<code>k=0</code>)</td>
+              <td><span class="badge ok">edge-tiny</span></td>
+              <td class="num">$0.000256</td>
+              <td class="num">$0.000280</td>
+              <td class="num">0.780</td>
+              <td>Shows why <code>k &gt; 0</code> matters: raw <code>0.78</code> passes without margin penalty</td>
+            </tr>
+            <tr>
+              <td>Headroom squeeze (<code>out=600</code>, <code>1.5x</code>, <code>max=$0.00125</code>, <code>min_q=0.80</code>)</td>
+              <td><span class="badge err">no_match</span></td>
+              <td class="num">&mdash;</td>
+              <td class="num">&mdash;</td>
+              <td class="num">&mdash;</td>
+              <td><code>fast-balanced</code> excluded for <code>budget_headroom_exceeded</code>; never relaxed</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="two-col">
+      <section class="card">
+        <h2>Input Schema</h2>
+        <h3>Model dict (in <code>catalog</code>)</h3>
+        <ul>
+          <li><code>id</code> (str, required, unique): provider-neutral identifier (trimmed duplicates fail closed).</li>
+          <li><code>provider</code> (str, optional): display label only.</li>
+          <li><code>input_price_per_1m</code>, <code>output_price_per_1m</code> (number &ge; 0).</li>
+          <li><code>context_limit</code> (number &gt; 0): total prompt + completion limit.</li>
+          <li><code>max_output_tokens</code> (number &gt; 0, optional).</li>
+          <li><code>capabilities</code> (list[str], optional).</li>
+          <li><code>supported_complexities</code> (list[str], optional): omit to allow any tier subject to quality/capability checks.</li>
+          <li><code>enabled</code> (bool, optional, default <code>True</code>).</li>
+          <li><code>quality</code> (dict, optional): <code>{task: {"score": float, "margin": float}}</code>.</li>
+        </ul>
+        <h3>Request dict (per agent step)</h3>
+        <ul>
+          <li><code>task</code> (str, optional): lookup key inside <code>model["quality"]</code>.</li>
+          <li><code>complexity</code> (str, optional): caller-supplied <code>"low" | "medium" | "high"</code>.</li>
+          <li><code>input_tokens</code>, <code>output_tokens</code> (number &ge; 0).</li>
+          <li><code>output_growth_factor</code> (number &ge; 1, optional, default <code>1.25</code>).</li>
+          <li><code>max_cost</code> (number &ge; 0, optional).</li>
+          <li><code>min_quality</code> (number in <code>[0, 1]</code>, optional).</li>
+          <li><code>uncertainty_multiplier</code> (number &ge; 0, optional, default <code>1.0</code>).</li>
+          <li><code>required_capabilities</code> (list[str], optional).</li>
+        </ul>
+        <h3>Options dict (optional)</h3>
+        <ul>
+          <li><code>default_output_growth_factor</code> (default <code>1.25</code>)</li>
+          <li><code>default_uncertainty_multiplier</code> (default <code>1.0</code>)</li>
+          <li><code>require_quality_evidence</code> (default <code>False</code>)</li>
+          <li><code>complexity_requirements</code> (override tier mapping)</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>Accurate Python Usage Example</h2>
+        <p>Import directly from <code>router.py</code> with zero external dependencies:</p>
+        <pre>from router import ILLUSTRATIVE_CATALOG, format_cost, route_request
+
+step_request = {
+    "task": "extraction",
+    "complexity": "high",  # caller-supplied per agent step
+    "input_tokens": 2_000,
+    "output_tokens": 400,
+    "output_growth_factor": 1.25,
+    "max_cost": 0.01,
+    "required_capabilities": ["json_mode"],
+}
+
+result = route_request(ILLUSTRATIVE_CATALOG, step_request)
+
+if result["status"] == "selected":
+    sel = result["selected"]
+    print(sel["model_id"], format_cost(sel["estimated_cost"]), f"{sel['effective_quality']:.3f}")
+else:
+    print("No match:", result["reason"])
+    for item in result["excluded"]:
+        print(" ", item["model_id"], [ex["code"] for ex in item["exclusions"]])</pre>
+        <h3>Run Demo &amp; Tests</h3>
+        <pre>python3 router.py
+python3 -m unittest -v test_router.py</pre>
+      </section>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div class="two-col">
+      <section class="card">
+        <h2>Limitations &amp; Non-Claims</h2>
+        <ul>
+          <li><strong>Illustrative data only:</strong> bundled catalog prices, limits, and quality records are synthetic examples.</li>
+          <li><strong>Caller-supplied complexity:</strong> this module does not inspect prompts, run classifiers, or infer task difficulty automatically.</li>
+          <li><strong>Static estimates:</strong> relies on caller-supplied token counts and offline quality/uncertainty records.</li>
+          <li><strong>Unmodeled operational factors:</strong> latency, rate limits, prompt caching, batch discounts, streaming, retries, tool loops, and privacy/residency policies are out of scope.</li>
+          <li><strong>Simple linear penalty:</strong> <code>score - k * margin</code> is a transparent heuristic, not a statistical guarantee unless supplied margins are calibrated for the target workload.</li>
+          <li><strong>No novelty or savings claims:</strong> no empirical benchmarks or measured production savings are claimed.</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>Related Work</h2>
+        <ul>
+          <li>
+            <strong>RouteLLM</strong> &mdash;
+            <a href="https://arxiv.org/abs/2406.18665" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2406.18665</a>.
+            Prior work on learned LLM routing between stronger and weaker models, cited here for
+            context. This prototype uses a simpler static rule-and-evidence policy with no learned
+            router or comparative evaluation against RouteLLM.
+          </li>
+          <li>
+            <strong>UCCI</strong> &mdash;
+            <a href="https://arxiv.org/abs/2605.18796" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2605.18796</a>.
+            Referenced as related work in this area. No claims of verified novelty, replication, or
+            measured improvement relative to UCCI are made.
+          </li>
+        </ul>
+      </section>
+    </div>
+
+    <footer>
+      <span>Policy: <code>lcb-headroom-min-cost v1.1.0</code></span>
+      <span>Standalone documentation for <code>router.py</code> &middot; No JavaScript</span>
+    </footer>
+  </div>
+</body>
+</html>

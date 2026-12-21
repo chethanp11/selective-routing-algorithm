@@ -1,0 +1,638 @@
+"""Focused unit tests for the provider-neutral Python LLM router."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+import copy
+import itertools
+from pathlib import Path
+import unittest
+
+from router import (
+    ILLUSTRATIVE_CATALOG,
+    compute_buffered_output_tokens,
+    estimate_cost,
+    route_request,
+)
+
+
+def make_catalog() -> list[dict]:
+    return [
+        {
+            "id": "cheap-weak",
+            "provider": "p-a",
+            "input_price_per_1m": 0.10,
+            "output_price_per_1m": 0.30,
+            "context_limit": 16_000,
+            "max_output_tokens": 2_048,
+            "capabilities": ["json_mode"],
+            "enabled": True,
+            "quality": {
+                "extraction": {"score": 0.76, "margin": 0.04},  # LCB = 0.72
+                "coding": {"score": 0.55, "margin": 0.05},  # LCB = 0.50
+            },
+        },
+        {
+            "id": "noisy-low",
+            "provider": "p-b",
+            "input_price_per_1m": 0.18,
+            "output_price_per_1m": 0.75,
+            "context_limit": 32_000,
+            "max_output_tokens": 4_096,
+            "capabilities": ["json_mode", "tool_calling"],
+            "enabled": True,
+            "quality": {
+                "extraction": {"score": 0.86, "margin": 0.11},  # LCB = 0.75
+            },
+        },
+        {
+            "id": "balanced-mid",
+            "provider": "p-c",
+            "input_price_per_1m": 0.25,
+            "output_price_per_1m": 1.00,
+            "context_limit": 64_000,
+            "max_output_tokens": 8_192,
+            "capabilities": ["json_mode", "tool_calling"],
+            "enabled": True,
+            "quality": {
+                "extraction": {"score": 0.88, "margin": 0.04},  # LCB = 0.84
+                "coding": {"score": 0.83, "margin": 0.03},  # LCB = 0.80
+            },
+        },
+        {
+            "id": "strong-high",
+            "provider": "p-d",
+            "input_price_per_1m": 2.00,
+            "output_price_per_1m": 8.00,
+            "context_limit": 200_000,
+            "max_output_tokens": 16_384,
+            "capabilities": ["json_mode", "tool_calling", "long_context", "vision", "reasoning"],
+            "enabled": True,
+            "quality": {
+                "extraction": {"score": 0.95, "margin": 0.02},  # LCB = 0.93
+                "coding": {"score": 0.92, "margin": 0.02},  # LCB = 0.90
+            },
+        },
+    ]
+
+
+class TestSelection(unittest.TestCase):
+    def test_selects_lowest_cost_among_qualified(self) -> None:
+        result = route_request(
+            make_catalog(),
+            {
+                "task": "extraction",
+                "input_tokens": 2_000,
+                "output_tokens": 400,
+                "output_growth_factor": 1.25,
+                "max_cost": 0.01,
+                "min_quality": 0.78,
+                "uncertainty_multiplier": 1,
+                "required_capabilities": ["json_mode"],
+            },
+        )
+        self.assertEqual(result["status"], "selected")
+        self.assertEqual(result["selected"]["model_id"], "balanced-mid")
+        self.assertEqual(
+            [item["model_id"] for item in result["qualified"]],
+            ["balanced-mid", "strong-high"],
+        )
+        self.assertEqual(
+            result["selected"]["estimated_cost"],
+            estimate_cost(2_000, 400, 0.25, 1.00),
+        )
+
+    def test_excludes_disabled_models(self) -> None:
+        catalog = make_catalog()
+        catalog.append(
+            {
+                "id": "disabled-free",
+                "input_price_per_1m": 0,
+                "output_price_per_1m": 0,
+                "context_limit": 200_000,
+                "capabilities": ["json_mode"],
+                "enabled": False,
+                "quality": {"extraction": {"score": 0.99, "margin": 0.01}},
+            }
+        )
+        result = route_request(
+            catalog,
+            {"task": "extraction", "input_tokens": 1_000, "output_tokens": 200, "min_quality": 0.78},
+        )
+        self.assertEqual(result["selected"]["model_id"], "balanced-mid")
+        disabled = next(item for item in result["excluded"] if item["model_id"] == "disabled-free")
+        self.assertIn("model_disabled", [ex["code"] for ex in disabled["exclusions"]])
+
+    def test_does_not_mutate_inputs(self) -> None:
+        catalog = make_catalog()
+        request = {
+            "task": "extraction",
+            "complexity": "medium",
+            "input_tokens": 1_000,
+            "output_tokens": 200,
+            "required_capabilities": ["json_mode"],
+        }
+        catalog_before = copy.deepcopy(catalog)
+        request_before = copy.deepcopy(request)
+        route_request(catalog, request)
+        self.assertEqual(catalog, catalog_before)
+        self.assertEqual(request, request_before)
+
+
+class TestMissingEvidenceAndUncertainty(unittest.TestCase):
+    def test_excludes_missing_task_quality_entry(self) -> None:
+        result = route_request(
+            make_catalog(),
+            {"task": "coding", "input_tokens": 1_000, "output_tokens": 300, "min_quality": 0.70},
+        )
+        noisy = next(item for item in result["excluded"] if item["model_id"] == "noisy-low")
+        self.assertIn("missing_quality_evidence", [ex["code"] for ex in noisy["exclusions"]])
+
+    def test_excludes_score_without_uncertainty_margin(self) -> None:
+        catalog = [
+            {
+                "id": "no-margin",
+                "input_price_per_1m": 0.05,
+                "output_price_per_1m": 0.10,
+                "context_limit": 32_000,
+                "quality": {"extraction": {"score": 0.99}},
+            },
+            {
+                "id": "with-margin",
+                "input_price_per_1m": 0.50,
+                "output_price_per_1m": 1.00,
+                "context_limit": 32_000,
+                "quality": {"extraction": {"score": 0.85, "margin": 0.05}},
+            },
+        ]
+        result = route_request(
+            catalog,
+            {"task": "extraction", "input_tokens": 1_000, "output_tokens": 200, "min_quality": 0.75},
+        )
+        self.assertEqual(result["selected"]["model_id"], "with-margin")
+        no_margin = next(item for item in result["excluded"] if item["model_id"] == "no-margin")
+        self.assertIn("missing_uncertainty_evidence", [ex["code"] for ex in no_margin["exclusions"]])
+
+    def test_uncertainty_margin_filters_high_variance_model(self) -> None:
+        with_lcb = route_request(
+            make_catalog(),
+            {
+                "task": "extraction",
+                "input_tokens": 1_000,
+                "output_tokens": 200,
+                "min_quality": 0.78,
+                "uncertainty_multiplier": 1,
+            },
+        )
+        self.assertEqual(with_lcb["selected"]["model_id"], "balanced-mid")
+        noisy = next(item for item in with_lcb["excluded"] if item["model_id"] == "noisy-low")
+        self.assertIn("quality_lcb_below_threshold", [ex["code"] for ex in noisy["exclusions"]])
+
+        raw_only = route_request(
+            make_catalog(),
+            {
+                "task": "extraction",
+                "input_tokens": 1_000,
+                "output_tokens": 200,
+                "min_quality": 0.78,
+                "uncertainty_multiplier": 0,
+            },
+        )
+        self.assertEqual(raw_only["selected"]["model_id"], "noisy-low")
+
+    def test_optional_quality_when_no_floor_set(self) -> None:
+        catalog = [{"id": "unmeasured", "input_price_per_1m": 0.05, "output_price_per_1m": 0.10, "context_limit": 32_000}]
+        allowed = route_request(catalog, {"task": "extraction", "input_tokens": 500, "output_tokens": 100})
+        self.assertEqual(allowed["status"], "selected")
+        self.assertIsNone(allowed["selected"]["effective_quality"])
+
+        strict = route_request(
+            catalog,
+            {"task": "extraction", "input_tokens": 500, "output_tokens": 100},
+            options={"require_quality_evidence": True},
+        )
+        self.assertEqual(strict["status"], "no_match")
+        self.assertIn("missing_quality_evidence", [ex["code"] for ex in strict["excluded"][0]["exclusions"]])
+
+    def test_missing_task_key_fails_closed_when_quality_required(self) -> None:
+        result = route_request(make_catalog(), {"input_tokens": 1_000, "output_tokens": 200, "min_quality": 0.70})
+        self.assertEqual(result["status"], "no_match")
+        for item in result["excluded"]:
+            self.assertIn("missing_task_key", [ex["code"] for ex in item["exclusions"]])
+
+
+class TestConstraintsAndValidation(unittest.TestCase):
+    def test_collects_multiple_exclusions_per_model(self) -> None:
+        result = route_request(
+            make_catalog(),
+            {
+                "task": "coding",
+                "input_tokens": 15_000,
+                "output_tokens": 2_500,
+                "output_growth_factor": 1.2,
+                "max_cost": 0.002,
+                "min_quality": 0.85,
+                "required_capabilities": ["tool_calling", "vision"],
+            },
+        )
+        self.assertEqual(result["status"], "no_match")
+        self.assertIsNone(result["selected"])
+        cheap = next(item for item in result["excluded"] if item["model_id"] == "cheap-weak")
+        codes = {ex["code"] for ex in cheap["exclusions"]}
+        self.assertTrue(
+            {
+                "missing_capability",
+                "context_limit_exceeded",
+                "output_limit_exceeded",
+                "quality_lcb_below_threshold",
+                "budget_exceeded",
+            }.issubset(codes)
+        )
+
+    def test_excludes_invalid_specs_including_booleans(self) -> None:
+        catalog = [
+            {"id": "bool-price", "input_price_per_1m": True, "output_price_per_1m": 1, "context_limit": 10_000},
+            {"id": "neg-price", "input_price_per_1m": -1, "output_price_per_1m": 1, "context_limit": 10_000},
+            {"id": "valid", "input_price_per_1m": 1, "output_price_per_1m": 1, "context_limit": 10_000},
+        ]
+        result = route_request(catalog, {"input_tokens": 100, "output_tokens": 100})
+        self.assertEqual(result["selected"]["model_id"], "valid")
+        self.assertEqual(len(result["excluded"]), 2)
+        for item in result["excluded"]:
+            self.assertIn("invalid_model_spec", [ex["code"] for ex in item["exclusions"]])
+
+    def test_invalid_request_returns_no_match_with_input_errors(self) -> None:
+        result = route_request(
+            make_catalog(),
+            {"input_tokens": -5, "output_tokens": 100, "output_growth_factor": 0.5, "min_quality": 1.5},
+        )
+        self.assertEqual(result["status"], "no_match")
+        self.assertIsNone(result["selected"])
+        self.assertGreaterEqual(len(result["input_errors"]), 3)
+
+    def test_rejects_duplicate_model_ids_deterministically(self) -> None:
+        dup_catalog_a = [
+            {"id": "dup-model", "input_price_per_1m": 1.0, "output_price_per_1m": 1.0, "context_limit": 32_000},
+            {"id": "dup-model", "input_price_per_1m": 1.0, "output_price_per_1m": 1.0, "context_limit": 32_000},
+        ]
+        dup_catalog_b = [
+            {"id": "dup-model", "input_price_per_1m": 1.0, "output_price_per_1m": 1.0, "context_limit": 32_000},
+            {"id": " dup-model ", "input_price_per_1m": 0.5, "output_price_per_1m": 0.5, "context_limit": 64_000},
+            {"id": "alpha-dup", "input_price_per_1m": 2.0, "output_price_per_1m": 2.0, "context_limit": 16_000},
+            {"id": "alpha-dup", "input_price_per_1m": 2.0, "output_price_per_1m": 2.0, "context_limit": 16_000},
+        ]
+        req = {"input_tokens": 1_000, "output_tokens": 200}
+
+        res_a = route_request(dup_catalog_a, req)
+        self.assertEqual(res_a["status"], "no_match")
+        self.assertIsNone(res_a["selected"])
+        self.assertEqual(res_a["input_errors"], ["catalog contains duplicate model id(s): dup-model."])
+
+        res_b = route_request(dup_catalog_b, req)
+        res_b_rev = route_request(list(reversed(dup_catalog_b)), req)
+        self.assertEqual(res_b["status"], "no_match")
+        self.assertIsNone(res_b["selected"])
+        self.assertEqual(
+            res_b["input_errors"],
+            ["catalog contains duplicate model id(s): alpha-dup, dup-model."],
+        )
+        self.assertEqual(res_b["input_errors"], res_b_rev["input_errors"])
+
+
+class TestBudgetAndHeadroom(unittest.TestCase):
+    def test_exact_decimal_buffered_output_tokens(self) -> None:
+        self.assertEqual(compute_buffered_output_tokens(1_000, 1.1), 1_100)
+        self.assertEqual(compute_buffered_output_tokens(1_000, 1.15), 1_150)
+        self.assertEqual(compute_buffered_output_tokens(1_001, 1.25), 1_252)
+
+    def test_budget_headroom_exceeded_without_relaxing(self) -> None:
+        # balanced-mid: base = (2000*0.25 + 600*1.0)/1e6 = 0.0011 <= 0.00125
+        # headroom (1.5x => 900 out) = 0.0014 > 0.00125
+        result = route_request(
+            ILLUSTRATIVE_CATALOG,
+            {
+                "task": "extraction",
+                "complexity": "medium",
+                "input_tokens": 2_000,
+                "output_tokens": 600,
+                "output_growth_factor": 1.5,
+                "max_cost": 0.00125,
+                "min_quality": 0.80,
+                "required_capabilities": ["json_mode"],
+            },
+        )
+        self.assertEqual(result["status"], "no_match")
+        balanced = next(item for item in result["excluded"] if item["model_id"] == "fast-balanced")
+        codes = [ex["code"] for ex in balanced["exclusions"]]
+        self.assertIn("budget_headroom_exceeded", codes)
+        self.assertNotIn("budget_exceeded", codes)
+
+    def test_exact_decimal_boundary_budget_is_strict(self) -> None:
+        # With exact Decimal math, 0.1 + 0.2 == 0.3 (passes strictly)
+        # and 0.3000000000005 > 0.3 (rejected strictly, no epsilon relaxation).
+        exact_catalog = [
+            {"id": "exact-fit", "input_price_per_1m": 0.1, "output_price_per_1m": 0.2, "context_limit": 2_500_000}
+        ]
+        exact_res = route_request(
+            exact_catalog,
+            {"input_tokens": 1_000_000, "output_tokens": 1_000_000, "output_growth_factor": 1, "max_cost": 0.3},
+        )
+        self.assertEqual(exact_res["status"], "selected")
+        self.assertEqual(exact_res["selected"]["model_id"], "exact-fit")
+
+        over_catalog = [
+            {
+                "id": "tiny-over",
+                "input_price_per_1m": 0.1,
+                "output_price_per_1m": 0.2000000000005,
+                "context_limit": 2_500_000,
+            }
+        ]
+        over_res = route_request(
+            over_catalog,
+            {"input_tokens": 1_000_000, "output_tokens": 1_000_000, "output_growth_factor": 1, "max_cost": 0.3},
+        )
+        self.assertEqual(over_res["status"], "no_match")
+        self.assertIn("budget_exceeded", [ex["code"] for ex in over_res["excluded"][0]["exclusions"]])
+
+    def test_strict_exact_quality_threshold_boundary(self) -> None:
+        # With exact Decimal math, 0.89 - 1 * 0.04 == 0.85 passes strictly,
+        # while 0.89 - 1 * 0.0400000000001 == 0.8499999999999 fails strictly.
+        catalog = [
+            {
+                "id": "exact-lcb",
+                "input_price_per_1m": 0.5,
+                "output_price_per_1m": 0.5,
+                "context_limit": 10_000,
+                "quality": {"t": {"score": 0.89, "margin": 0.04}},
+            },
+            {
+                "id": "tiny-below",
+                "input_price_per_1m": 0.1,
+                "output_price_per_1m": 0.1,
+                "context_limit": 10_000,
+                "quality": {"t": {"score": 0.89, "margin": 0.0400000000001}},
+            },
+        ]
+        res = route_request(
+            catalog,
+            {"task": "t", "input_tokens": 1_000, "output_tokens": 1_000, "min_quality": 0.85},
+        )
+        self.assertEqual(res["selected"]["model_id"], "exact-lcb")
+        tiny_below = next(item for item in res["excluded"] if item["model_id"] == "tiny-below")
+        self.assertIn("quality_lcb_below_threshold", [ex["code"] for ex in tiny_below["exclusions"]])
+
+    def test_context_and_output_headroom_exclusions(self) -> None:
+        ctx_res = route_request(
+            [{"id": "tight-ctx", "input_price_per_1m": 0.1, "output_price_per_1m": 0.1, "context_limit": 10_000}],
+            {"input_tokens": 8_000, "output_tokens": 2_000, "output_growth_factor": 1.25},
+        )
+        self.assertIn("context_headroom_exceeded", [ex["code"] for ex in ctx_res["excluded"][0]["exclusions"]])
+
+        out_res = route_request(
+            [
+                {
+                    "id": "tight-out",
+                    "input_price_per_1m": 0.1,
+                    "output_price_per_1m": 0.1,
+                    "context_limit": 50_000,
+                    "max_output_tokens": 1_000,
+                }
+            ],
+            {"input_tokens": 1_000, "output_tokens": 900, "output_growth_factor": 1.25},
+        )
+        self.assertIn("output_headroom_exceeded", [ex["code"] for ex in out_res["excluded"][0]["exclusions"]])
+
+
+class TestTieBreaking(unittest.TestCase):
+    def test_tie_break_order_and_determinism(self) -> None:
+        # Equal baseline cost -> lower headroom cost wins
+        by_headroom = route_request(
+            [
+                {"id": "high-headroom", "input_price_per_1m": 0.5, "output_price_per_1m": 1.5, "context_limit": 100_000},
+                {"id": "low-headroom", "input_price_per_1m": 1.5, "output_price_per_1m": 0.5, "context_limit": 50_000},
+            ],
+            {"input_tokens": 1_000, "output_tokens": 1_000, "output_growth_factor": 1.5},
+        )
+        self.assertEqual(by_headroom["selected"]["model_id"], "low-headroom")
+
+        # Equal baseline & headroom cost -> higher LCB wins
+        by_quality = route_request(
+            [
+                {
+                    "id": "a-lower-lcb",
+                    "input_price_per_1m": 1,
+                    "output_price_per_1m": 1,
+                    "context_limit": 200_000,
+                    "quality": {"t": {"score": 0.85, "margin": 0.05}},
+                },
+                {
+                    "id": "z-higher-lcb",
+                    "input_price_per_1m": 1,
+                    "output_price_per_1m": 1,
+                    "context_limit": 50_000,
+                    "quality": {"t": {"score": 0.88, "margin": 0.02}},
+                },
+            ],
+            {"task": "t", "input_tokens": 1_000, "output_tokens": 1_000, "min_quality": 0.7},
+        )
+        self.assertEqual(by_quality["selected"]["model_id"], "z-higher-lcb")
+
+        # Equal cost & LCB -> larger context_limit wins
+        by_context = route_request(
+            [
+                {
+                    "id": "a-small-ctx",
+                    "input_price_per_1m": 1,
+                    "output_price_per_1m": 1,
+                    "context_limit": 32_000,
+                    "quality": {"t": {"score": 0.9, "margin": 0.05}},
+                },
+                {
+                    "id": "z-large-ctx",
+                    "input_price_per_1m": 1,
+                    "output_price_per_1m": 1,
+                    "context_limit": 128_000,
+                    "quality": {"t": {"score": 0.9, "margin": 0.05}},
+                },
+            ],
+            {"task": "t", "input_tokens": 1_000, "output_tokens": 1_000, "min_quality": 0.7},
+        )
+        self.assertEqual(by_context["selected"]["model_id"], "z-large-ctx")
+
+        # Full tie -> ascending model id regardless of input order
+        fwd = route_request(
+            [
+                {"id": "model-beta", "input_price_per_1m": 1, "output_price_per_1m": 1, "context_limit": 64_000},
+                {"id": "model-alpha", "input_price_per_1m": 1, "output_price_per_1m": 1, "context_limit": 64_000},
+            ],
+            {"input_tokens": 1_000, "output_tokens": 1_000},
+        )
+        rev = route_request(
+            [
+                {"id": "model-alpha", "input_price_per_1m": 1, "output_price_per_1m": 1, "context_limit": 64_000},
+                {"id": "model-beta", "input_price_per_1m": 1, "output_price_per_1m": 1, "context_limit": 64_000},
+            ],
+            {"input_tokens": 1_000, "output_tokens": 1_000},
+        )
+        self.assertEqual(fwd["selected"]["model_id"], "model-alpha")
+        self.assertEqual(rev["selected"]["model_id"], "model-alpha")
+
+    def test_near_equal_costs_are_transitive_and_permutation_invariant(self) -> None:
+        # Formerly non-transitive under pairwise absolute tolerance=1e-12:
+        # costs differ by 0.8e-12 between adjacent entries and 1.6e-12 end-to-end,
+        # while the costlier models have better tie-break attributes (context & id).
+        models = [
+            {
+                "id": "z-cheapest",
+                "input_price_per_1m": 1.0,
+                "output_price_per_1m": 0.0,
+                "context_limit": 1_000_000,
+                "quality": {"t": {"score": 0.80, "margin": 0.05}},
+            },
+            {
+                "id": "m-middle",
+                "input_price_per_1m": 1.0000000000008,
+                "output_price_per_1m": 0.0,
+                "context_limit": 1_500_000,
+                "quality": {"t": {"score": 0.85, "margin": 0.05}},
+            },
+            {
+                "id": "a-costliest",
+                "input_price_per_1m": 1.0000000000016,
+                "output_price_per_1m": 0.0,
+                "context_limit": 2_000_000,
+                "quality": {"t": {"score": 0.90, "margin": 0.05}},
+            },
+        ]
+        # Verify exact Decimal separation is preserved.
+        costs = [Decimal(str(m["input_price_per_1m"])) for m in models]
+        self.assertTrue(costs[0] < costs[1] < costs[2])
+
+        req = {"task": "t", "input_tokens": 1_000_000, "output_tokens": 0, "min_quality": 0.70}
+        expected_order = ["z-cheapest", "m-middle", "a-costliest"]
+        for perm in itertools.permutations(models):
+            res = route_request(list(perm), req)
+            self.assertEqual(res["status"], "selected")
+            self.assertEqual(res["selected"]["model_id"], "z-cheapest")
+            self.assertEqual([item["model_id"] for item in res["qualified"]], expected_order)
+
+    def test_exact_tie_chain_is_permutation_invariant(self) -> None:
+        models = [
+            {
+                "id": "d-high-headroom",
+                "input_price_per_1m": 0.5,
+                "output_price_per_1m": 1.5,
+                "context_limit": 500_000,
+                "quality": {"t": {"score": 0.99, "margin": 0.01}},
+            },
+            {"id": "c-low-lcb", "input_price_per_1m": 1.5, "output_price_per_1m": 0.5, "context_limit": 500_000, "quality": {"t": {"score": 0.80, "margin": 0.05}}},
+            {"id": "b-small-ctx", "input_price_per_1m": 1.5, "output_price_per_1m": 0.5, "context_limit": 50_000, "quality": {"t": {"score": 0.90, "margin": 0.05}}},
+            {"id": "a-best", "input_price_per_1m": 1.5, "output_price_per_1m": 0.5, "context_limit": 200_000, "quality": {"t": {"score": 0.90, "margin": 0.05}}},
+        ]
+        req = {"task": "t", "input_tokens": 1_000, "output_tokens": 1_000, "output_growth_factor": 1.5, "min_quality": 0.70}
+        expected = ["a-best", "b-small-ctx", "c-low-lcb", "d-high-headroom"]
+        for perm in itertools.permutations(models):
+            res = route_request(list(perm), req)
+            self.assertEqual([item["model_id"] for item in res["qualified"]], expected)
+
+
+class TestCallerSuppliedComplexity(unittest.TestCase):
+    def test_simple_medium_high_steps_choose_different_models(self) -> None:
+        base_req = {
+            "task": "extraction",
+            "input_tokens": 2_000,
+            "output_tokens": 400,
+            "output_growth_factor": 1.25,
+            "max_cost": 0.01,
+            "required_capabilities": ["json_mode"],
+        }
+        low = route_request(ILLUSTRATIVE_CATALOG, {**base_req, "complexity": "low"})
+        medium = route_request(ILLUSTRATIVE_CATALOG, {**base_req, "complexity": "medium"})
+        high = route_request(ILLUSTRATIVE_CATALOG, {**base_req, "complexity": "high"})
+
+        self.assertEqual(low["selected"]["model_id"], "edge-tiny")
+        self.assertEqual(medium["selected"]["model_id"], "fast-balanced")
+        self.assertEqual(high["selected"]["model_id"], "mid-engineer")
+
+        balanced_in_high = next(item for item in high["excluded"] if item["model_id"] == "fast-balanced")
+        self.assertIn("missing_capability", [ex["code"] for ex in balanced_in_high["exclusions"]])
+
+    def test_supported_complexities_eligibility(self) -> None:
+        catalog = [
+            {
+                "id": "low-only",
+                "input_price_per_1m": 0.05,
+                "output_price_per_1m": 0.10,
+                "context_limit": 64_000,
+                "capabilities": ["reasoning"],
+                "supported_complexities": ["low"],
+                "quality": {"extraction": {"score": 0.95, "margin": 0.02}},
+            },
+            {
+                "id": "high-ready",
+                "input_price_per_1m": 1.00,
+                "output_price_per_1m": 2.00,
+                "context_limit": 64_000,
+                "capabilities": ["reasoning"],
+                "supported_complexities": ["medium", "high"],
+                "quality": {"extraction": {"score": 0.92, "margin": 0.02}},
+            },
+        ]
+        result = route_request(
+            catalog,
+            {"task": "extraction", "complexity": "high", "input_tokens": 1_000, "output_tokens": 200},
+        )
+        self.assertEqual(result["selected"]["model_id"], "high-ready")
+        low_only = next(item for item in result["excluded"] if item["model_id"] == "low-only")
+        self.assertIn("complexity_not_supported", [ex["code"] for ex in low_only["exclusions"]])
+
+    def test_never_relaxes_caller_or_tier_min_quality(self) -> None:
+        catalog = [
+            {
+                "id": "mid",
+                "input_price_per_1m": 0.25,
+                "output_price_per_1m": 1.00,
+                "context_limit": 64_000,
+                "capabilities": ["reasoning"],
+                "quality": {"extraction": {"score": 0.90, "margin": 0.04}},  # LCB = 0.86
+            }
+        ]
+        tier_wins = route_request(
+            catalog,
+            {"task": "extraction", "complexity": "high", "min_quality": 0.60, "input_tokens": 1_000, "output_tokens": 200},
+        )
+        self.assertEqual(tier_wins["request_summary"]["min_quality"], 0.85)
+        self.assertEqual(tier_wins["status"], "selected")
+
+        caller_wins = route_request(
+            catalog,
+            {"task": "extraction", "complexity": "high", "min_quality": 0.90, "input_tokens": 1_000, "output_tokens": 200},
+        )
+        self.assertEqual(caller_wins["request_summary"]["min_quality"], 0.90)
+        self.assertEqual(caller_wins["status"], "no_match")
+
+    def test_unknown_complexity_fails_closed(self) -> None:
+        result = route_request(
+            make_catalog(),
+            {"task": "extraction", "complexity": "ultra", "input_tokens": 1_000, "output_tokens": 200},
+        )
+        self.assertEqual(result["status"], "no_match")
+        self.assertIsNone(result["selected"])
+        self.assertTrue(any("request.complexity" in err for err in result["input_errors"]))
+
+
+class TestDocumentationHtml(unittest.TestCase):
+    def test_standalone_html_documents_python_without_js_router(self) -> None:
+        html = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
+        self.assertIn("https://arxiv.org/abs/2406.18665", html)
+        self.assertIn("https://arxiv.org/abs/2605.18796", html)
+        self.assertIn("router.py", html)
+        self.assertIn("route_request", html)
+        self.assertIn("Illustrative Example Data", html)
+        self.assertIn("caller-supplied", html.lower())
+        self.assertNotIn("<script", html.lower())
+
+
+if __name__ == "__main__":
+    unittest.main()
