@@ -2,7 +2,7 @@
 
 **Use one AI model per task. Add a second where the benefit justifies the extra testing.**
 
-## The problem
+## The problem 
 
 Imagine a reporting assistant with four tasks and four available models. You change one coding prompt. How many models do you need to retest?
 
