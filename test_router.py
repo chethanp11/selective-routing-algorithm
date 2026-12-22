@@ -1345,13 +1345,13 @@ class TestLatencyAllowlistAndCachedPricing(unittest.TestCase):
 
 
 class TestDocumentationHtml(unittest.TestCase):
-    def test_readme_openai_responses_adapter_wiring_offline(self) -> None:
-        readme = Path(__file__).with_name("README.md").read_text(encoding="utf-8")
+    def test_integration_guide_openai_responses_adapter_wiring_offline(self) -> None:
+        guide = (Path(__file__).parent / "docs" / "INTEGRATION.md").read_text(encoding="utf-8")
         match = re.search(
             r"```python\n(from router import AgentStepRouter\s+def make_openai_adapter[\s\S]*?)```",
-            readme,
+            guide,
         )
-        self.assertIsNotNone(match, "Expected OpenAI adapter snippet in README.md")
+        self.assertIsNotNone(match, "Expected OpenAI adapter snippet in docs/INTEGRATION.md")
 
         namespace: dict = {}
         exec(match.group(1), namespace)

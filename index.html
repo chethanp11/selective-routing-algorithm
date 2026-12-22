@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Selective Model Routing Toolkit — Documentation</title>
+  <title>Selective Routing Algorithm — Documentation</title>
   <style>
     :root {
       --bg: #f6f7f8;
@@ -280,7 +280,7 @@
 <body>
   <div class="container">
     <header>
-      <h1>Selective model routing for AI workflows</h1>
+      <h1>Selective Routing Algorithm</h1>
       <p>Keep stable tasks on a fixed model. Add a second model where it improves coverage or reduces costs after additional testing. Use the same approved map to route requests and plan release tests.</p>
       <p><a href="#simulator">Offline simulator</a> &nbsp; / &nbsp; <a href="#quick-start">Quick start</a> &nbsp; / &nbsp; <a href="#inputs">Configuration</a> &nbsp; / &nbsp; <a href="SELECTIVE_ROUTING.md">Release guide</a></p>
     </header>
@@ -380,7 +380,7 @@ Mock received: Order #1234 shipped.</pre>
         <li>Handle unsuccessful statuses and adapter exceptions; no implicit retry or fallback is provided.</li>
       </ol>
       <p>For selection only, use <code>router.route(request)</code> or <code>route_request(catalog, request)</code>.
-        See the <a href="README.md#integrating-caller-supplied-real-model-adapters">README integration templates</a>,
+        See the <a href="docs/INTEGRATION.md#integrating-caller-supplied-real-model-adapters">integration guide</a>,
         including optional OpenAI Responses API wiring tested with a fake client. Real adapters can make network calls.</p>
     </section>
 
@@ -390,7 +390,7 @@ Mock received: Order #1234 shipped.</pre>
       <a href="#dispatch">Dispatch API</a> &middot;
       <a href="#inputs">Input fields</a> &middot;
       <a href="#policy">Policy and ranking</a> &middot;
-      <a href="README.md#architecture--dispatch-flow">Dispatch diagram in README</a>
+      <a href="docs/ARCHITECTURE.md#dispatch-flow">Dispatch flow</a>
     </nav>
 
     <section class="card">
@@ -424,7 +424,7 @@ Mock received: Order #1234 shipped.</pre>
           <code>index.html</code> &mdash; this static HTML documentation page (no scripts or external assets).
         </li>
         <li>
-          <code>README.md</code> &mdash; quick start, dispatch diagram, integration templates, and full API reference.
+          <code>README.md</code> &mdash; problem, worked example and simulator quick start. See the <a href="docs/API.md">API reference</a> for implementation details.
         </li>
       </ul>
       <p>
@@ -745,7 +745,7 @@ python3 -m unittest -v</pre>
           Optionally record each attempt, including failures, with separate estimated and actual usage/cost
           fields; unavailable actuals stay <code>None</code>, never zero or estimates. Report acceptance
           rate, evaluation coverage, and actual-cost coverage alongside cost per accepted outcome.
-          The <a href="README.md#optional-caller-side-usage-record--paired-evaluation">synthetic caller-side usage record and paired evaluation example</a>
+          The <a href="docs/EVALUATION.md#optional-caller-side-usage-record--paired-evaluation">synthetic caller-side usage record and paired evaluation example</a>
           counts all attempts and leaves cost per accepted outcome unknown when actual costs are incomplete.
           This is not built-in telemetry or evidence of savings.
         </p>

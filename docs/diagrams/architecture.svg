@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="618" viewBox="0 0 900 618" role="img" aria-labelledby="title desc">
+<title id="title">Selective routing architecture</title>
+<desc id="desc">A planner proposes one or two models per task. A human approves a map. The router enforces the map, validates each request and selects an eligible model. A release planner scopes future regression tests.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#64748B"/></marker></defs>
+<rect x="1" y="1" width="898" height="616" rx="20" fill="#F8FAFC" stroke="#CBD5E1"/>
+<text x="26" y="43" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="25" text-anchor="start" fill="#0F172A">Before release</text>
+<rect x="26" y="65" width="250" height="106" rx="13" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.6"/>
+<text x="151.0" y="97" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#075985">Workload samples</text>
+<text x="151.0" y="125" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#075985">Task quality evidence</text>
+<text x="151.0" y="148" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#075985">and expected traffic</text>
+<rect x="324" y="65" width="252" height="106" rx="13" fill="#EDE9FE" stroke="#C4B5FD" stroke-width="1.6"/>
+<text x="450.0" y="97" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#5B21B6">Offline planner</text>
+<text x="450.0" y="125" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#5B21B6">Compare single models</text>
+<text x="450.0" y="148" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#5B21B6">and pairs after overhead</text>
+<rect x="624" y="65" width="250" height="106" rx="13" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="1.6"/>
+<text x="749.0" y="97" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#065F46">Release review</text>
+<text x="749.0" y="125" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#065F46">Test held-out workflows</text>
+<text x="749.0" y="148" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#065F46">and approve the map</text>
+<path d="M276 118 H321" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<path d="M576 118 H621" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<text x="26" y="230" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="25" text-anchor="start" fill="#0F172A">At request time</text>
+<rect x="26" y="252" width="250" height="108" rx="13" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.6"/>
+<text x="151.0" y="284" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#075985">Application</text>
+<text x="151.0" y="312" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#075985">Task, complexity and</text>
+<text x="151.0" y="335" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#075985">request constraints</text>
+<rect x="324" y="252" width="252" height="108" rx="13" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="1.6"/>
+<text x="450.0" y="284" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#065F46">Router</text>
+<text x="450.0" y="312" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#065F46">Check approved models</text>
+<text x="450.0" y="335" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#065F46">and rank eligible ones</text>
+<rect x="624" y="252" width="250" height="108" rx="13" fill="#FFEDD5" stroke="#FDBA74" stroke-width="1.6"/>
+<text x="749.0" y="284" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#9A3412">Approved map</text>
+<text x="749.0" y="312" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9A3412">One or two model IDs</text>
+<text x="749.0" y="335" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9A3412">per task</text>
+<path d="M749 171 V249" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<path d="M276 306 H321" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<path d="M624 306 H579" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<path d="M450 360 V394 H154 V427" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<path d="M450 360 V427" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<rect x="26" y="430" width="250" height="105" rx="13" fill="#FFE4E6" stroke="#FDA4AF" stroke-width="1.6"/>
+<text x="151.0" y="462" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#9F1239">No match</text>
+<text x="151.0" y="490" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9F1239">Stop if no approved</text>
+<text x="151.0" y="513" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9F1239">model qualifies</text>
+<rect x="324" y="430" width="252" height="105" rx="13" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.6"/>
+<text x="450.0" y="462" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#075985">Optional dispatch</text>
+<text x="450.0" y="490" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#075985">Invoke the selected</text>
+<text x="450.0" y="513" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#075985">adapter once if present</text>
+<path d="M749 360 V427" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<rect x="624" y="430" width="250" height="105" rx="13" fill="#FFEDD5" stroke="#FDBA74" stroke-width="1.6"/>
+<text x="749.0" y="462" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#9A3412">Release planner</text>
+<text x="749.0" y="490" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9A3412">Compare route maps</text>
+<text x="749.0" y="513" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9A3412">and declared changes</text>
+<text x="450" y="583" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="19" text-anchor="middle" fill="#475569">The application owns the prompts, model connections and final approval.</text>
+</svg>

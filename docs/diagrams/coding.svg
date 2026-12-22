@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="329" viewBox="0 0 900 329" role="img" aria-labelledby="title desc">
+<title id="title">How a coding request reaches a model</title>
+<desc id="desc">In the simulator C costs less and qualifies for routine coding. Only D qualifies for complex coding. A rejected request never goes to an unapproved model.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#64748B"/></marker></defs>
+<rect x="1" y="1" width="898" height="327" rx="20" fill="#F8FAFC" stroke="#CBD5E1"/>
+<text x="28" y="42" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="26" text-anchor="start" fill="#0F172A">One coding task, two approved models</text>
+<rect x="28" y="118" width="213" height="104" rx="13" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.6"/>
+<text x="134.5" y="150" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#075985">Coding request</text>
+<text x="134.5" y="178" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#075985">Your app supplies</text>
+<text x="134.5" y="201" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#075985">the difficulty level</text>
+<path d="M241 170 H269 V111 H300" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<path d="M241 170 H269 V230 H300" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<rect x="303" y="70" width="262" height="82" rx="13" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="1.6"/>
+<text x="434.0" y="102" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#065F46">Routine request</text>
+<text x="434.0" y="130" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#065F46">Both models qualify</text>
+<rect x="303" y="189" width="262" height="82" rx="13" fill="#EDE9FE" stroke="#C4B5FD" stroke-width="1.6"/>
+<text x="434.0" y="221" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#5B21B6">Complex request</text>
+<text x="434.0" y="249" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#5B21B6">Only D qualifies</text>
+<path d="M565 111 H615" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<path d="M565 230 H615" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<rect x="618" y="70" width="254" height="82" rx="13" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="1.6"/>
+<text x="745.0" y="102" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#065F46">Model C</text>
+<text x="745.0" y="130" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#065F46">Lower estimated cost</text>
+<rect x="618" y="189" width="254" height="82" rx="13" fill="#EDE9FE" stroke="#C4B5FD" stroke-width="1.6"/>
+<text x="745.0" y="221" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#5B21B6">Model D</text>
+<text x="745.0" y="249" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#5B21B6">Meets the higher bar</text>
+<text x="450" y="307" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="18" text-anchor="middle" fill="#475569">If neither qualifies, the router stops without calling a model.</text>
+</svg>

@@ -1,5 +1,7 @@
 # Selective routing design and requirements
 
+[Overview](README.md) · [Architecture](docs/ARCHITECTURE.md) · [Integration guide](docs/INTEGRATION.md) · [Evaluation guide](docs/EVALUATION.md)
+
 ## Strategy
 
 Start with one approved model for each task. Add a second only where variation
@@ -115,6 +117,8 @@ needs to pass all gates. Inspect `decision["request_summary"]` for
 before other gates. Inspect `excluded` for reasons within the approved pool.
 
 ### 3. Plan release tests
+
+![A coding prompt change and a model C upgrade overlap on coding with C. Retest three distinct pairs.](docs/diagrams/release.svg)
 
 ```python
 from routing_plan import evaluation_plan

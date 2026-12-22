@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="410" viewBox="0 0 900 410" role="img" aria-labelledby="title desc">
+<title id="title">How many task and model combinations need testing?</title>
+<desc id="desc">Four tasks and four models. Fixed assignments support four pairs. Adding a second coding model increases the count to five. Allowing every model on every task gives sixteen pairs.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#64748B"/></marker></defs>
+<rect x="1" y="1" width="898" height="408" rx="20" fill="#F8FAFC" stroke="#CBD5E1"/>
+<text x="29" y="43" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="27" text-anchor="start" fill="#0F172A">Which models can handle each task?</text>
+<text x="29" y="73" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="19" text-anchor="start" fill="#475569">Each filled square represents one model to test for that task.</text>
+<rect x="207" y="98" width="208" height="289" rx="13" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.6"/>
+<text x="311" y="132" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="22" text-anchor="middle" fill="#075985">Fixed</text>
+<text x="246" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#075985">A</text>
+<rect x="231" y="175" width="30" height="30" rx="7" fill="#0284C7"/>
+<path d="M239 190 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="231" y="217" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="231" y="259" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="231" y="301" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<text x="289" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#075985">B</text>
+<rect x="274" y="175" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="274" y="217" width="30" height="30" rx="7" fill="#0284C7"/>
+<path d="M282 232 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="274" y="259" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="274" y="301" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<text x="332" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#075985">C</text>
+<rect x="317" y="175" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="317" y="217" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="317" y="259" width="30" height="30" rx="7" fill="#0284C7"/>
+<path d="M325 274 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="317" y="301" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<text x="375" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#075985">D</text>
+<rect x="360" y="175" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="360" y="217" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="360" y="259" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="360" y="301" width="30" height="30" rx="7" fill="#0284C7"/>
+<path d="M368 316 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="311" y="367" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="25" text-anchor="middle" fill="#075985">400</text>
+<rect x="433" y="98" width="208" height="289" rx="13" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="1.6"/>
+<text x="537" y="132" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="22" text-anchor="middle" fill="#065F46">Selective</text>
+<text x="472" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#065F46">A</text>
+<rect x="457" y="175" width="30" height="30" rx="7" fill="#059669"/>
+<path d="M465 190 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="457" y="217" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="457" y="259" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="457" y="301" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<text x="515" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#065F46">B</text>
+<rect x="500" y="175" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="500" y="217" width="30" height="30" rx="7" fill="#059669"/>
+<path d="M508 232 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="500" y="259" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="500" y="301" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<text x="558" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#065F46">C</text>
+<rect x="543" y="175" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="543" y="217" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="543" y="259" width="30" height="30" rx="7" fill="#059669"/>
+<path d="M551 274 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="543" y="301" width="30" height="30" rx="7" fill="#059669"/>
+<path d="M551 316 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="601" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#065F46">D</text>
+<rect x="586" y="175" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="586" y="217" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="586" y="259" width="30" height="30" rx="7" fill="#FFFFFF"/>
+<rect x="586" y="301" width="30" height="30" rx="7" fill="#059669"/>
+<path d="M594 316 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="537" y="367" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="25" text-anchor="middle" fill="#065F46">500</text>
+<rect x="659" y="98" width="208" height="289" rx="13" fill="#EDE9FE" stroke="#C4B5FD" stroke-width="1.6"/>
+<text x="763" y="132" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="22" text-anchor="middle" fill="#5B21B6">Fully dynamic</text>
+<text x="698" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#5B21B6">A</text>
+<rect x="683" y="175" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M691 190 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="683" y="217" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M691 232 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="683" y="259" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M691 274 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="683" y="301" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M691 316 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="741" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#5B21B6">B</text>
+<rect x="726" y="175" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M734 190 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="726" y="217" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M734 232 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="726" y="259" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M734 274 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="726" y="301" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M734 316 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="784" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#5B21B6">C</text>
+<rect x="769" y="175" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M777 190 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="769" y="217" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M777 232 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="769" y="259" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M777 274 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="769" y="301" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M777 316 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="827" y="163" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="17" text-anchor="middle" fill="#5B21B6">D</text>
+<rect x="812" y="175" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M820 190 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="812" y="217" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M820 232 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="812" y="259" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M820 274 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="812" y="301" width="30" height="30" rx="7" fill="#7C3AED"/>
+<path d="M820 316 l5 5 l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="763" y="367" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="25" text-anchor="middle" fill="#5B21B6">1,600</text>
+<text x="29" y="197" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="20" text-anchor="start" fill="#0F172A">Extraction</text>
+<text x="29" y="239" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="20" text-anchor="start" fill="#0F172A">Summarization</text>
+<text x="29" y="281" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="20" text-anchor="start" fill="#0F172A">Reasoning</text>
+<text x="29" y="323" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="20" text-anchor="start" fill="#0F172A">Coding</text>
+<text x="29" y="366" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="start" fill="#0F172A">Test runs</text>
+</svg>
