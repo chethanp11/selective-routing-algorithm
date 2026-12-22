@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Selective routing • Offline simulator</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: #102637;
+        background: #edf2f2;
+        font:
+          16px/1.45 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        max-width: 1170px;
+        margin: auto;
+        padding: 36px 28px;
+      }
+      header,
+      .row,
+      .caption,
+      .legend {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(32px, 4vw, 46px);
+        letter-spacing: -0.05em;
+        line-height: 1.2;
+      }
+      h2 {
+        font-size: 23px;
+        letter-spacing: -0.03em;
+      }
+      .tag,
+      small,
+      th {
+        font:
+          700 12px/1.4 ui-monospace,
+          monospace;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+      }
+      .tag {
+        color: #007369;
+        margin-bottom: 8px;
+      }
+      p {
+        color: #496071;
+        margin-top: 6px;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        border: 1px solid #b8cbcf;
+        border-radius: 8px;
+        padding: 9px 13px;
+        background: white;
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: #00665e;
+      }
+      .controls,
+      .layout {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 30px;
+        margin-top: 26px;
+      }
+      .controls {
+        padding: 20px 26px 16px;
+        border-radius: 14px;
+        background: #fff;
+      }
+      label {
+        font-weight: 600;
+        font-size: 15px;
+      }
+      output {
+        color: #006e62;
+        font-weight: 700;
+        font-size: 18px;
+      }
+      input {
+        width: 100%;
+        margin: 15px 0 4px;
+        accent-color: #087f72;
+        cursor: pointer;
+      }
+      .layout {
+        grid-template-columns: 1.26fr 1fr;
+        gap: 18px;
+        margin-top: 18px;
+      }
+      section {
+        padding: 26px;
+        border-radius: 14px;
+        background: #fff;
+        min-width: 0;
+      }
+      .dark {
+        background: #0d2738;
+        color: white;
+      }
+      .dark p {
+        color: #c2d3da;
+      }
+      .dark .tag,
+      .gain {
+        color: #75e4ce;
+      }
+      .dark h2 {
+        font-size: 29px;
+        line-height: 1.2;
+      }
+      .cost {
+        font-size: 46px;
+        letter-spacing: -0.04em;
+        font-weight: 700;
+        margin: 15px 0 0;
+      }
+      .bar {
+        height: 11px;
+        margin: 6px 0 16px;
+        background: #244458;
+      }
+      .bar div {
+        height: 100%;
+        background: #a8c4d6;
+        transition: width 0.2s;
+      }
+      #pairbar {
+        background: #75e4ce;
+      }
+      #why {
+        font-size: 15px;
+        min-height: 46px;
+        margin: 6px 0 20px;
+      }
+      .caption {
+        font-size: 14px;
+      }
+      #changes {
+        max-width: 100%;
+        font-size: 14px;
+        padding: 8px;
+      }
+      table {
+        border-collapse: collapse;
+        margin: 22px 0 12px;
+        width: 100%;
+        table-layout: fixed;
+      }
+      th,
+      td {
+        padding: 12px 0;
+        text-align: center;
+        border-bottom: 1px solid #dfe8e9;
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+        width: 35%;
+      }
+      th {
+        color: #506779;
+      }
+      td:first-child {
+        font-weight: 600;
+        font-size: 15px;
+      }
+      td span,
+      .key {
+        display: inline-block;
+        border-radius: 50%;
+        width: 11px;
+        height: 11px;
+        background: #dce5e6;
+        vertical-align: middle;
+      }
+      td span.on,
+      td span.test {
+        width: 20px;
+        height: 20px;
+      }
+      .on {
+        background: #087c70;
+      }
+      .test {
+        background: #ef9850;
+        box-shadow: 0 0 0 2px #9a460a inset;
+      }
+      .legend {
+        font-size: 13px;
+        color: #465c68;
+        justify-content: flex-start;
+        flex-wrap: wrap;
+      }
+      .key {
+        margin-right: 5px;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        margin-top: 20px;
+        border-top: 1px solid #dfe8e9;
+        padding-top: 14px;
+        gap: 7px;
+      }
+      .stats b {
+        font-size: 30px;
+        display: block;
+        letter-spacing: -0.035em;
+      }
+      .stats div {
+        font-size: 13px;
+      }
+      #plan {
+        font-size: 14px;
+        margin-top: 13px;
+      }
+      .foot {
+        font-size: 14px;
+        color: #476172;
+        padding: 15px 2px;
+      }
+      details {
+        border-top: 1px solid #cad7da;
+        padding: 14px 0;
+        font-size: 14px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 650;
+      }
+      pre {
+        overflow: auto;
+        padding: 14px;
+        background: #fff;
+        border-radius: 8px;
+      }
+      @media (max-width: 880px) {
+        .layout,
+        .controls {
+          grid-template-columns: 1fr;
+          gap: 14px;
+        }
+        .controls {
+          padding: 18px;
+        }
+        main {
+          padding: 20px 14px;
+        }
+        .row {
+          flex-wrap: wrap;
+        }
+        section {
+          padding: 20px;
+        }
+        header {
+          align-items: flex-start;
+        }
+        button {
+          font-size: 14px;
+        }
+        input {
+          margin: 6px 0 0;
+        }
+        h1 {
+          font-size: 30px;
+        }
+        .cost {
+          font-size: 38px;
+        }
+        th:first-child,
+        td:first-child {
+          width: 40%;
+        }
+        .legend {
+          gap: 8px;
+        }
+        .dark h2 {
+          font-size: 24px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <div class="tag">Offline simulator / Synthetic data</div>
+          <h1>Selective model routing</h1>
+        </div>
+        <button id="reset">Reset</button>
+      </header>
+      <p>
+        Should coding use a second model? Adjust the workload to see when the savings cover the
+        extra testing.
+      </p>
+      <div class="controls">
+        <label
+          ><span class="row">Monthly coding requests <output id="v"></output></span
+          ><input aria-label="Monthly coding requests" type="range" id="volume"
+        /></label>
+        <label
+          ><span class="row">Routine requests <output id="s"></output></span
+          ><input aria-label="Routine requests" type="range" id="share"
+        /></label>
+        <label
+          ><span class="row">Extra monthly cost <output id="h"></output></span
+          ><input aria-label="Extra monthly cost" type="range" id="overhead"
+        /></label>
+      </div>
+      <div class="layout">
+        <section>
+          <div class="row">
+            <h2>Evaluation plan</h2>
+            <select id="changes" aria-label="Release change"></select>
+          </div>
+          <table aria-label="Task and model assignments">
+            <thead>
+              <tr>
+                <th>Task</th>
+                <th>A</th>
+                <th>B</th>
+                <th>C</th>
+                <th>D</th>
+              </tr>
+            </thead>
+            <tbody id="matrix"></tbody>
+          </table>
+          <div class="legend">
+            <span><i class="key test"></i>Test this release</span
+            ><span><i class="key on"></i>Reuse evidence</span
+            ><span><i class="key"></i>Out of scope</span>
+          </div>
+          <div class="stats">
+            <div><b id="pairs"></b>Supported pairs</div>
+            <div><b id="paths"></b>Possible paths</div>
+            <div><b id="runs"></b>Test runs</div>
+          </div>
+          <p id="plan" aria-live="polite"></p>
+        </section>
+        <section class="dark" aria-live="polite">
+          <div class="tag">Recommendation for coding</div>
+          <h2 id="decision"></h2>
+          <p id="why"></p>
+          <div class="caption">Fixed model D <strong id="fixed"></strong></div>
+          <div class="bar"><div id="fixedbar"></div></div>
+          <div class="caption">C and D, including overhead <strong id="pair"></strong></div>
+          <div class="bar"><div id="pairbar"></div></div>
+          <div class="cost gain" id="net"></div>
+          <div id="delta"></div>
+          <p id="detail"></p>
+        </section>
+      </div>
+      <div class="foot">
+        At 100 cases per pair, approving every model for every task would mean 1,600 initial
+        component runs. Workflow and router tests are additional.
+      </div>
+      <details>
+        <summary>Assumptions and model IDs</summary>
+        <p>
+          Each coding request uses 1,000 input and 200 output tokens. Routine requests use the
+          medium tier and complex ones use high. C meets the routine quality threshold. Only D meets
+          both. Extra cost includes evaluation, maintenance and router overhead for a second coding
+          model. Other tasks stay fixed. Each path includes every task once.
+        </p>
+        <p>
+          Prices and quality scores are illustrative. Python precomputes each scenario with the
+          repository router. This page makes no network or model calls. Validate any recommendation
+          on held-out workflows before approval.
+        </p>
+        <p id="models"></p>
+      </details>
+      <details>
+        <summary>Proposed task_routes configuration</summary>
+        <pre id="config"></pre>
+      </details>
+    </main>
+    <script>
+      const data = SCENARIO_DATA;
+      const el = (id) => document.getElementById(id);
+      const set = (id, value) => {
+        el(id).textContent = value;
+      };
+      const money = (n) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+      const sliders = ["volume", "share", "overhead"].map(el);
+      const changes = el("changes");
+      for (const name of Object.keys(data.profiles.fixed.events))
+        changes.add(new Option(name, name));
+      const key = (i) => "ABCD"[i];
+      set("models", data.models.map((mid, i) => key(i) + " = " + mid).join("   /   "));
+      function display() {
+        const vals = sliders.map((s, i) => data.controls[i][s.value]);
+        const labels = [
+          vals[0].toLocaleString("en-US"),
+          vals[1] + "%",
+          "$" + vals[2].toLocaleString("en-US"),
+        ];
+        sliders.forEach((s, i) => {
+          s.setAttribute("aria-valuetext", labels[i]);
+          set("vsh"[i], labels[i]);
+        });
+        const result = data.scenarios[vals.join("/")],
+          profile = data.profiles[result.mode];
+        const event = profile.events[changes.value],
+          selective = result.mode === "selective";
+        const matrix = el("matrix");
+        matrix.replaceChildren();
+        for (const [task, ids] of Object.entries(profile.routes)) {
+          const row = matrix.insertRow();
+          row.insertCell().textContent = task[0].toUpperCase() + task.slice(1);
+          data.models.forEach((mid, i) => {
+            const cell = row.insertCell(),
+              mark = document.createElement("span");
+            const test = event.pairs.some(([t, m]) => task === t && mid === m);
+            mark.className = test ? "test" : ids.includes(mid) ? "on" : "";
+            cell.title =
+              key(i) +
+              " / " +
+              mid +
+              " / " +
+              (test ? "Test this release" : ids.includes(mid) ? "Reuse evidence" : "Out of scope");
+            cell.setAttribute("aria-label", cell.title);
+            cell.append(mark);
+          });
+        }
+        set("pairs", profile.pairs + " / 16");
+        set("paths", profile.paths + " / 256");
+        set("runs", event.runs.toLocaleString("en-US"));
+        set(
+          "plan",
+          event.replay.length
+            ? "Replay coding decisions and verify the affected workflows."
+            : event.runs
+              ? "Verify affected workflows. No selective route changed."
+              : "Fixed assignments are unaffected by a ranking-only change.",
+        );
+        set("decision", selective ? "Route coding between C and D" : "Keep coding on model D");
+        const [routine, hard] = profile.choices.map((mid) => key(data.models.indexOf(mid)));
+        set(
+          "why",
+          selective
+            ? "Use " +
+                routine +
+                " for routine requests and " +
+                hard +
+                " for complex ones. The other three tasks stay fixed."
+            : "Model " +
+                hard +
+                " handles both tiers. Adding C does not recover the extra monthly cost.",
+        );
+        const max = Math.max(result.fixed, result.pair);
+        for (const name of ["fixed", "pair"]) {
+          set(name, money(result[name]));
+          el(name + "bar").style.width = (100 * result[name]) / max + "%";
+        }
+        set("net", money(Math.abs(result.net)));
+        el("net").style.color = result.net < 0 ? "#ffb880" : "#75e4ce";
+        set(
+          "delta",
+          result.net < 0
+            ? "extra per month if you add C"
+            : result.net > 0
+              ? "monthly savings after extra costs"
+              : "net change at break-even",
+        );
+        set(
+          "detail",
+          "The second model saves " +
+            money(result.fixed - result.pair + vals[2]) +
+            " in inference and adds " +
+            money(vals[2]) +
+            " in monthly overhead.",
+        );
+        set("config", JSON.stringify({ task_routes: profile.routes }, null, 2));
+      }
+      function reset() {
+        sliders.forEach((s, i) => {
+          s.min = 0;
+          s.max = data.controls[i].length - 1;
+          s.value = [3, 4, 3][i];
+        });
+        changes.selectedIndex = 0;
+        display();
+      }
+      sliders.forEach((s) => (s.oninput = display));
+      changes.onchange = display;
+      el("reset").onclick = reset;
+      reset();
+    </script>
+  </body>
+</html>

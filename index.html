@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Provider-Neutral Python LLM Routing Prototype — Documentation</title>
+  <title>Selective Model Routing Toolkit — Documentation</title>
   <style>
     :root {
       --bg: #f6f7f8;
@@ -280,25 +280,39 @@
 <body>
   <div class="container">
     <header>
-      <h1>Provider-Neutral Python LLM Router &amp; Dispatcher</h1>
-      <p>
-        Choose which AI model should handle each step in your application. You supply models,
-        prices, task-quality estimates, and requirements. <code>router.py</code> filters out
-        models that do not qualify, then selects the one with the lowest estimated cost.
-        It can also call a function you provide (an <strong>adapter</strong>) to run that model.
-      </p>
-      <p>
-        It does not generate answers or judge prompt difficulty on its own. Try it offline
-        with local mock functions: no installation, API key, or network access needed.
-      </p>
-      <div class="pill-row">
-        <span class="pill accent">Implementation: <code>router.py</code></span>
-        <span class="pill accent">Tests: <code>test_router.py</code></span>
-        <span class="pill">Static HTML &middot; No JS router</span>
-        <span class="pill illustrative">Illustrative data only</span>
-      </div>
+      <h1>Selective model routing for AI workflows</h1>
+      <p>Keep stable tasks on a fixed model. Add a second model where it improves coverage or reduces costs after additional testing. Use the same approved map to route requests and plan release tests.</p>
+      <p><a href="#simulator">Offline simulator</a> &nbsp; / &nbsp; <a href="#quick-start">Quick start</a> &nbsp; / &nbsp; <a href="#inputs">Configuration</a> &nbsp; / &nbsp; <a href="SELECTIVE_ROUTING.md">Release guide</a></p>
     </header>
-
+    <section class="card" id="simulator">
+      <h2>When is a second model worth testing?</h2>
+      <p>In this synthetic workload, three tasks have fixed models. Coding uses C for routine requests and D when reasoning demands a higher quality score. At 100,000 coding requests a month, this pair saves an estimated $253.60 after $200 in additional costs.</p>
+      <img src="demo/preview.png" alt="Routing simulator with five approved task and model combinations and 500 component runs" style="width:100%;height:auto;border-radius:8px">
+      <p>Run the command below from the repository root. Open the printed file URL and reduce monthly traffic to 10,000. Try a coding prompt change or a model upgrade to see the effect on release testing.</p>
+      <pre>python3 -m demo.build</pre>
+      <h3>Initial testing at 100 cases per approved pair</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Design</th><th>Pairs</th><th>Possible paths</th><th>Component runs</th></tr></thead>
+        <tbody>
+          <tr><td>Fixed per task</td><td>4</td><td>1</td><td>400</td></tr>
+          <tr style="background:#d7f3eb"><td>Selective for coding</td><td>5</td><td>2</td><td>500</td></tr>
+          <tr><td>All four models per task</td><td>16</td><td>256</td><td>1,600</td></tr>
+        </tbody>
+      </table></div>
+      <p>The path count assumes one visit to each task. It sets an upper bound. Component counts exclude discovery, routing tests and end-to-end review.</p>
+      <h3>How to apply it</h3>
+      <ol>
+        <li>Use <code>recommend_route</code> in <code>routing_plan.py</code> to compare models and pairs on representative requests. Include the extra cost of supporting a second model.</li>
+        <li>Validate the recommendation on held-out workflows. Put approved IDs in <code>options["task_routes"]</code> and supply that configuration to <code>route_request</code>, <code>dispatch_step</code> or <code>AgentStepRouter</code>.</li>
+        <li>Use <code>evaluation_plan</code> to compare route maps and declare changed prompts and model versions. Review affected workflow outputs as well as the individual steps.</li>
+      </ol>
+      <pre>options = {"task_routes": {
+    "extraction": ["edge-tiny"],
+    "summarization": ["fast-balanced"],
+    "reasoning": ["mid-engineer"],
+    "coding": ["mid-engineer", "frontier-max"],
+}}</pre>
+    </section>
     <div class="notice" role="note">
       <strong>Illustrative Example Data:</strong> All model identifiers, prices, latency estimates, context limits,
       capabilities, and quality evidence in <code>ILLUSTRATIVE_CATALOG</code> inside
@@ -311,7 +325,7 @@
       <h2>Quick Start (Offline)</h2>
       <p>From the repository root, with Python 3.10+ and no third-party packages:</p>
       <pre>python3 router.py
-python3 -m unittest -v test_router.py</pre>
+python3 -m unittest -v</pre>
       <p>The demo prints selected models, estimated costs, and exclusion reasons using local mocks.
         The second command runs the offline tests. Neither needs credentials.</p>
     </section>
@@ -395,7 +409,13 @@ Mock received: Order #1234 shipped.</pre>
           and a runnable offline mock-adapter demo.
         </li>
         <li>
-          <code>test_router.py</code> &mdash; focused <code>unittest</code> suite covering selection,
+          <code>routing_plan.py</code> &mdash; offline recommendations and release testing plans.
+        </li>
+        <li>
+          <code>demo/build.py</code> &mdash; self-contained offline simulator builder.
+        </li>
+        <li>
+          <code>test_router.py</code> and <code>test_selective.py</code> &mdash; focused <code>unittest</code> suite covering selection,
           missing evidence, uncertainty margins, constraints, duplicate IDs, budget/context/output
           headroom, transitive tie-breaking, caller-supplied complexity, optional classifier
           handling, adapter dispatch, error propagation, and HTML documentation checks.
@@ -425,7 +445,7 @@ Mock received: Order #1234 shipped.</pre>
     <section class="card" id="policy">
       <h2>Policy Formula &amp; Deterministic Selection</h2>
       <p>
-        The policy (<code>lcb-headroom-min-cost v1.3.0</code>) qualifies models strictly before
+        The policy (<code>lcb-headroom-min-cost v1.4.0</code>) qualifies models strictly before
         ranking them with a transitive, exact-arithmetic sort key. It collects <em>every</em> failed
         check per model and returns <code>status="no_match"</code> with <code>selected=None</code>
         rather than silently relaxing constraints or substituting missing evidence.
@@ -654,6 +674,7 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
         </ul>
         <h3>Options dict (optional)</h3>
         <ul>
+          <li><code>task_routes</code> (omit for catalog-wide selection): map each task to one or two distinct model IDs. Requests need a known task, valid quality evidence and an effective quality floor. Request allowlists can only narrow the approved set.</li>
           <li><code>default_output_growth_factor</code> (default <code>1.25</code>)</li>
           <li><code>default_uncertainty_multiplier</code> (default <code>1.0</code>)</li>
           <li><code>require_quality_evidence</code> (default <code>False</code>): must be an actual bool. Other types, including <code>None</code>, return <code>no_match</code> with <code>input_errors</code>.</li>
@@ -699,7 +720,7 @@ else:
     print(outcome["status"], outcome["error"])</pre>
         <h3>Run Offline Demo &amp; Tests</h3>
         <pre>python3 router.py
-python3 -m unittest -v test_router.py</pre>
+python3 -m unittest -v</pre>
       </section>
     </div>
 
@@ -768,7 +789,7 @@ python3 -m unittest -v test_router.py</pre>
     </section>
 
     <footer>
-      <span>Policy: <code>lcb-headroom-min-cost v1.3.0</code></span>
+      <span>Policy: <code>lcb-headroom-min-cost v1.4.0</code></span>
       <span>Standalone documentation for <code>router.py</code> &middot; No JavaScript</span>
     </footer>
   </div>

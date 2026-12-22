@@ -15,6 +15,10 @@ Policy: LCB + Headroom Min-Cost (`lcb-headroom-min-cost`)
    strict, transitive tuple sort key. Collect every exclusion reason and return
    ``status="no_match"`` rather than silently relaxing constraints.
 
+Optional options["task_routes"] limits a task to one fixed model or two
+approved alternatives. Requests may further restrict the pool, never widen it.
+Selective routing requires task-specific evidence and an effective quality floor.
+
 Dispatch guarantees:
 - No live provider calls, credentials, external dependencies, implicit fallback,
   or automatic retries.
@@ -33,7 +37,7 @@ import math
 from typing import Any
 
 POLICY_NAME = "lcb-headroom-min-cost"
-POLICY_VERSION = "1.3.0"
+POLICY_VERSION = "1.4.0"
 
 DEFAULT_COMPLEXITY_REQUIREMENTS: dict[str, dict[str, Any]] = {
     "low": {"min_quality": 0.70, "required_capabilities": ()},
@@ -850,6 +854,24 @@ def _evaluate_model(
     return candidate, rank_key
 
 
+def validate_task_routes(routes: Any) -> None:
+    """Check the approved map independently of the live catalog or request."""
+    if not isinstance(routes, dict) or not routes:
+        raise ValueError("task_routes must be a non-empty dict.")
+    for task, ids in routes.items():
+        if not isinstance(task, str) or not task or task != task.strip():
+            raise ValueError("task_routes keys must be non-empty, trimmed task names.")
+        if (
+            not isinstance(ids, (list, tuple))
+            or len(ids) not in (1, 2)
+            or not all(isinstance(mid, str) and mid and mid == mid.strip() for mid in ids)
+            or len(set(ids)) != len(ids)
+        ):
+            raise ValueError(
+                f"task_routes[{task!r}] must list one or two distinct, trimmed model IDs."
+            )
+
+
 def route_request(
     catalog: Any,
     request: Any,
@@ -935,6 +957,43 @@ def route_request(
             policy,
             errors,
         )
+
+    if "task_routes" in opts:
+        routes = opts["task_routes"]
+        try:
+            validate_task_routes(routes)
+        except ValueError as exc:
+            return _no_match_result(f"Invalid options: {exc}", policy, [str(exc)])
+
+        task = normalized["task"]
+        if task not in routes:
+            message = f"No approved task_routes entry for task {task!r}."
+            return _no_match_result(message, policy, [message])
+
+        approved = sorted(routes[task])
+        catalog = [
+            model for model in catalog
+            if isinstance(model, dict) and model.get("id") in approved
+        ]
+        missing = sorted(set(approved) - {model["id"] for model in catalog})
+        if missing:
+            message = f"Approved model IDs missing for {task!r}: {', '.join(missing)}."
+            return _no_match_result(message, policy, [message])
+
+        allowed = normalized["allowed_model_ids"]
+        normalized["route_mode"] = "fixed" if len(approved) == 1 else "selective"
+        normalized["approved_model_ids"] = approved
+        normalized["effective_model_ids"] = [
+            mid for mid in approved if allowed is None or mid in allowed
+        ]
+        if normalized["min_quality"] is None:
+            # A dispatcher may still supply a tier via its validated classifier.
+            result = _no_match_result(
+                "task_routes requires min_quality or a complexity tier with a quality floor.",
+                policy, [],
+            )
+            result["request_summary"] = normalized
+            return result
 
     evaluated = [_evaluate_model(model, normalized, opts) for model in catalog]
     qualified_pairs = sorted(
