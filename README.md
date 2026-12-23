@@ -1,20 +1,33 @@
 # Selective Routing Algorithm
 
-**Use one AI model per task. Add a second where the benefit justifies the extra testing.**
+**Should your AI agents route between models at all?** Start with one approved model per task. Open up a choice only where you can show what it buys you.
 
-## The problem 
+Imagine you change the prompt that writes a query. Which models could receive that prompt? Which reports depend on the result? Those two questions tell you how much work a release can create.
 
-Imagine a reporting assistant with four tasks and four available models. You change one coding prompt. How many models do you need to retest?
+## What routing adds to evaluation
 
-With a fixed assignment, you test one model. But if you pick a powerful model for the hardest coding requests, you pay its price for routine work too. With unrestricted routing, all four models can write code, so the same prompt change can mean testing all four.
+![Four tasks and four models. Fixed routing supports four pairs, selective routing five and unrestricted routing sixteen.](docs/diagrams/comparison.svg)
 
-## Where selective routing helps
+Suppose each of four steps runs once. Each approved task–model pair has 100 test cases. Only the coding prompt changes in the last column.
 
-Keep extraction, summarization and reasoning on one model each. Give coding two choices. Now a coding prompt change means retesting **two models**, and routine requests can use the cheaper one.
+| Policy | Task–model pairs | Possible end-to-end assignments | Initial component runs | Coding retest runs |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed model per task | 4 | 1 | 400 | 100 |
+| Route coding only | 5 | 2 | 500 | 200 |
+| Four choices at every step | 16 | Up to 256 | 1,600 | 400 |
 
-![Four models across four tasks. Fixed routing supports four combinations, selective routing five and fully dynamic routing sixteen.](docs/diagrams/comparison.svg)
+The pairs add up. The choices along a path multiply. Four independent choices at each of four steps give 4 × 4 × 4 × 4 possible assignments. **256 is an upper bound, not a test quota.** One assignment can still need many test cases.
 
-For **initial sign-off**, assume 100 tests per approved combination. Selective routing takes **500 runs**. That’s 100 more than fixed routing and 1,100 fewer than unrestricted routing. Routing decisions and the final report still need separate checks.
+The counts above exclude two kinds of work.
+
+- **Routing decisions.** Check that routine and difficult requests reach eligible models. Test boundary cases and what happens when none qualifies.
+- **Whole workflows.** Replay reachable paths where a bad handoff would matter. For example, a tool can return 12,500 cents correctly and a downstream agent can still report $12,500 instead of $125.
+
+## When would I route?
+
+Keep extraction, summarization and reasoning fixed. Try a second model for coding on the same held-out reports. Check correctness, latency and failure rates first. Then compare total cost per accepted report, including retries, routing, regression tests and human review.
+
+Keep the extra route if it meets a requirement the fixed setup misses at an acceptable cost, or if it preserves quality and saves more than it costs to maintain. Otherwise, stay fixed. [Work through the numbers](docs/EVALUATION.md).
 
 ## How it works
 
