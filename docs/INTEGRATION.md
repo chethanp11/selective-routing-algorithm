@@ -2,7 +2,7 @@
 
 [Selective Routing Algorithm](../README.md) · [Routing and release planning](../SELECTIVE_ROUTING.md)
 
-Try a local example first. Use the approved map in your application to limit each task to one or two models. The adapter examples below also show the original catalog-wide behaviour when the map is omitted.
+Try a local example first. Use the approved map in your application to define one or two primary models and an optional reserve per task. The adapter examples below also show the original catalog-wide behaviour when the map is omitted.
 
 ## Quick Start (Offline)
 
@@ -14,6 +14,44 @@ python3 -m unittest -v
 ```
 
 The first command runs several mock steps and prints the selected model, estimated cost, and reasons other models were excluded. The second runs the offline tests. Neither needs third-party packages or credentials.
+
+## Handle a request when no primary qualifies
+
+Configure a fallback in trusted application settings. In this synthetic example,
+C misses the quality floor. D needs $0.00800 after output headroom. A slower
+reserve E needs $0.00600. It can take the first request. The second goes to a
+local review list and the third proceeds normally.
+
+```python
+from demo.build import CATALOG, IDS, RESERVE, request
+from router import AgentStepRouter
+
+options = {
+    "task_routes": {"coding": IDS[2:]},
+    "task_fallbacks": {"coding": RESERVE["id"]},
+}
+catalog = [*CATALOG, RESERVE]
+adapters = {m["id"]: lambda payload, decision: "mock result" for m in catalog}
+app = AgentStepRouter(catalog, adapters, options=options)
+review, completed = [], []
+for job, limit in enumerate([0.00750, 0.00550, 0.00800]):
+    result = app.run_step(dict(request("high"), max_cost=limit), payload=job)
+    if result["status"] == "dispatched":
+        completed.append((job, result["model_id"]))
+    elif result["decision"]["next_action"] == "review":
+        review.append(job)
+    else:
+        raise ValueError(result["error"])  # configuration or adapter problem
+
+assert completed == [(0, "reserve-e"), (2, "frontier-max")]
+assert review == [1]
+```
+
+The router makes no queue writes. Replace the local list with your own review
+process. A reserve cannot override a request allowlist, required quality,
+capabilities, context, output, cost or latency limits. An absent reserve mapping
+sends an otherwise valid miss directly to review. A configured but unknown ID
+is a configuration error.
 
 ## Start with an approved map
 
@@ -86,7 +124,7 @@ Mock received: Order #1234 shipped.
 - **Payload:** the actual input passed unchanged to the selected adapter.
 - **Outcome:** the dispatch status, selected model, adapter response, and selection diagnostics.
 
-If no model qualifies, the result is `no_match` and no adapter runs. If the selected model has no registered adapter, it is `missing_adapter`; the router does not try another model. Adapter exceptions propagate to your application.
+If no model qualifies after the fallback check, handle `no_match` using the decision’s `next_action`. If the selected model has no registered adapter, it is `missing_adapter`; the router does not try another model. Adapter exceptions propagate to your application.
 
 ## Integrating Caller-Supplied Real Model Adapters
 
@@ -289,7 +327,7 @@ python3 router.py
 Observed output:
 
 ```text
-Policy: lcb-headroom-min-cost v1.4.0 (OFFLINE MOCK DEMO — ILLUSTRATIVE DATA)
+Policy: lcb-headroom-min-cost v1.5.0 (OFFLINE MOCK DEMO — ILLUSTRATIVE DATA)
 
 === Simple agent step (caller complexity='low') ===
   STATUS: dispatched | model=edge-tiny | complexity_source=caller | est=$0.000256 | headroom=$0.000280 | LCB=0.730

@@ -366,7 +366,9 @@ Mock received: Order #1234 shipped.</pre>
         <li><strong>Payload:</strong> the actual input passed unchanged to the adapter.</li>
         <li><strong>Outcome:</strong> status, selected model, response, and selection diagnostics.</li>
       </ul>
-      <p>If no model qualifies, <code>no_match</code> means no adapter runs.
+      <p>If no primary qualifies, the router checks the task’s approved fallback against the same limits.
+        If none qualifies, <code>no_match</code> with <code>next_action="review"</code> lets the app
+        hold this request for review and process the next one. Invalid inputs return <code>check_inputs</code>.
         A selected model without an adapter returns <code>missing_adapter</code>, with no fallback.
         Adapter exceptions propagate to your application.</p>
     </section>
@@ -445,7 +447,7 @@ Mock received: Order #1234 shipped.</pre>
     <section class="card" id="policy">
       <h2>Policy Formula &amp; Deterministic Selection</h2>
       <p>
-        The policy (<code>lcb-headroom-min-cost v1.4.0</code>) qualifies models strictly before
+        The policy (<code>lcb-headroom-min-cost v1.5.0</code>) qualifies models strictly before
         ranking them with a transitive, exact-arithmetic sort key. It collects <em>every</em> failed
         check per model and returns <code>status="no_match"</code> with <code>selected=None</code>
         rather than silently relaxing constraints or substituting missing evidence.
@@ -544,6 +546,7 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
       </p>
       <ul>
         <li><strong>Provider-neutral adapter contract:</strong> <code>adapters</code> maps each <code>model_id</code> to a callable <code>(payload, decision) -&gt; response</code>. Wrap any provider SDK or local model behind that callable; <code>router.py</code> holds no SDKs, network calls, or credentials.</li>
+        <li><strong>Fallback before dispatch.</strong> A reserve is checked only if every primary fails. An eligible reserve uses the normal single dispatch.</li>
         <li><strong>No match never calls a model:</strong> when routing returns <code>status="no_match"</code> (or validation fails, including an invalid classifier return value), <code>dispatch_step</code> returns <code>status="no_match"</code>, <code>adapter_called=False</code>, and <code>response=None</code>.</li>
         <li><strong>Missing adapter never falls back:</strong> if the selected <code>model_id</code> has no callable entry in <code>adapters</code> (or <code>adapters</code> is not a mapping), <code>dispatch_step</code> returns <code>status="missing_adapter"</code>, <code>adapter_called=False</code>, and invokes no other model.</li>
         <li><strong>Errors propagate directly:</strong> no automatic retries, silent catching, or implicit fallback occur if the selected adapter or optional classifier raises an exception.</li>
@@ -674,6 +677,7 @@ effective_quality      = max(Decimal(0), Decimal(score) - Decimal(uncertainty_mu
         </ul>
         <h3>Options dict (optional)</h3>
         <ul>
+          <li><code>task_fallbacks</code> (optional) maps a task to one separate approved reserve, for example <code>{"coding": "reserve-e"}</code>. Include the reserve in the catalog, adapters and release tests.</li>
           <li><code>task_routes</code> (omit for catalog-wide selection): map each task to one or two distinct model IDs. Requests need a known task, valid quality evidence and an effective quality floor. Request allowlists can only narrow the approved set.</li>
           <li><code>default_output_growth_factor</code> (default <code>1.25</code>)</li>
           <li><code>default_uncertainty_multiplier</code> (default <code>1.0</code>)</li>
@@ -741,7 +745,7 @@ python3 -m unittest -v</pre>
           <li><strong>Reviewer effort:</strong> manual review, correction, or re-run time.</li>
         </ul>
         <p>
-          Retries, fallback, compression, and caching are integrator choices outside <code>router.py</code>.
+          Retries, review, compression, and caching are integrator choices outside <code>router.py</code>.
           Optionally record each attempt, including failures, with separate estimated and actual usage/cost
           fields; unavailable actuals stay <code>None</code>, never zero or estimates. Report acceptance
           rate, evaluation coverage, and actual-cost coverage alongside cost per accepted outcome.
@@ -759,7 +763,7 @@ python3 -m unittest -v</pre>
           <li><strong>Estimates, not enforced limits or guarantees:</strong> token counts and <code>estimated_latency_ms</code> are caller-supplied estimates; <code>max_cost</code> and <code>max_latency_ms</code> filter only against those estimates and are <strong>not</strong> enforced provider-side spend, output, or SLA caps. Actual usage, billing, and elapsed latency can differ; enforce hard limits in your adapter or provider settings.</li>
           <li><strong>Allowlist is not automatic governance:</strong> <code>allowed_model_ids</code> is an explicit caller policy hook, not automated PII or criticality classification.</li>
           <li><strong>Capabilities filter only:</strong> declared capability tags (such as <code>"json_mode"</code>) only filter model selection and do <strong>not</strong> automatically activate provider features; adapters must configure them explicitly in the provider request.</li>
-          <li><strong>No built-in SDKs, retries, fallbacks, compression, or caching:</strong> callers supply adapter callables, credentials, timeouts, retries, compression, and caching outside this module.</li>
+          <li><strong>No built-in SDKs, retries, compression, or caching:</strong> callers supply adapter callables, credentials, timeouts, retries, compression, and caching outside this module.</li>
           <li><strong>Unmodeled operational factors:</strong> rate limits, cache write surcharges, batch discounts, streaming, tool loops, and privacy/data-residency enforcement are out of scope.</li>
           <li><strong>Simple linear heuristic:</strong> <code>score - k * margin</code> is a transparent heuristic, not a statistical guarantee unless supplied margins are calibrated for the target workload.</li>
           <li><strong>No novelty, correctness, savings, or optimality claims:</strong> no empirical benchmarks, measured savings, or global optimality guarantees are claimed.</li>
@@ -789,7 +793,7 @@ python3 -m unittest -v</pre>
     </section>
 
     <footer>
-      <span>Policy: <code>lcb-headroom-min-cost v1.4.0</code></span>
+      <span>Policy: <code>lcb-headroom-min-cost v1.5.0</code></span>
       <span>Standalone documentation for <code>router.py</code> &middot; No JavaScript</span>
     </footer>
   </div>

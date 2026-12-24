@@ -13,6 +13,12 @@ CATALOG = [m for m in ILLUSTRATIVE_CATALOG if m["id"] in IDS]
 FIXED = {
     task: [mid] for task, mid in zip(["extraction", "summarization", "reasoning", "coding"], IDS)
 }
+# Separate from the four-model cost comparison. E trades latency for price.
+RESERVE = {
+    **CATALOG[-1], "id": "reserve-e", "estimated_latency_ms": 6000,
+    "input_price_per_1m": 3, "output_price_per_1m": 12,
+    "quality": {"coding": {"score": 0.90, "margin": 0.02}},
+}
 VOLUMES = [10000, 25000, 50000, 100000, 250000, 500000, 1000000]
 SHARES = [10, 25, 50, 75, 90, 95, 99]
 OVERHEADS = [0, 50, 100, 200, 500, 1000, 2000]
@@ -76,9 +82,19 @@ def profile(ids):
     }
 
 
+def fallback_example(budget):
+    options = {
+        "task_routes": {**FIXED, "coding": IDS[2:]},
+        "task_fallbacks": {"coding": RESERVE["id"]},
+    }
+    return route_request([*CATALOG, RESERVE], dict(request("high"), max_cost=budget), options)
+
+
 def render():
     data = {
         "models": IDS,
+        "fallback": fallback_example(0.00750)["selected"]["model_id"],
+        "exhausted": fallback_example(0.00550)["next_action"],
         "controls": [VOLUMES, SHARES, OVERHEADS],
         "profiles": {},
         "scenarios": {},

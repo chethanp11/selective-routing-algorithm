@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="329" viewBox="0 0 900 329" role="img" aria-labelledby="title desc">
 <title id="title">How a coding request reaches a model</title>
-<desc id="desc">In the simulator C costs less and qualifies for routine coding. Only D qualifies for complex coding. A rejected request never goes to an unapproved model.</desc>
+<desc id="desc">In the simulator C costs less and qualifies for routine coding. Only D qualifies for complex coding. If neither qualifies, check an approved fallback or request review.</desc>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#64748B"/></marker></defs>
 <rect x="1" y="1" width="898" height="327" rx="20" fill="#F8FAFC" stroke="#CBD5E1"/>
 <text x="28" y="42" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="26" text-anchor="start" fill="#0F172A">One coding task, two approved models</text>
@@ -24,5 +24,5 @@
 <rect x="618" y="189" width="254" height="82" rx="13" fill="#EDE9FE" stroke="#C4B5FD" stroke-width="1.6"/>
 <text x="745.0" y="221" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#5B21B6">Model D</text>
 <text x="745.0" y="249" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#5B21B6">Meets the higher bar</text>
-<text x="450" y="307" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="18" text-anchor="middle" fill="#475569">If neither qualifies, the router stops without calling a model.</text>
+<text x="450" y="307" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="18" text-anchor="middle" fill="#475569">If neither qualifies, check an approved fallback. If none qualifies, request review.</text>
 </svg>

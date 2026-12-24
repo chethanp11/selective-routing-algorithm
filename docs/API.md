@@ -9,8 +9,10 @@ Use [the integration guide](INTEGRATION.md) for complete examples and [the archi
 | Function | Purpose |
 | --- | --- |
 | `recommend_route(catalog, workload, *, extra_pair_cost, options=None)` | Compare eligible single models and pairs for one task, including the incremental cost of the second model. |
-| `evaluation_plan(routes, *, cases_per_pair, previous_routes=None, changed_tasks=(), changed_models=(), ranking_changed=False)` | Identify new, changed and retired pairs. Report component runs and tasks needing routing or workflow review. |
+| `evaluation_plan(routes, *, cases_per_pair, previous_routes=None, task_fallbacks=None, previous_fallbacks=None, changed_tasks=(), changed_models=(), ranking_changed=False)` | Identify new, changed and retired pairs. Report component runs and tasks needing routing or workflow review. |
 | `validate_task_routes(routes)` | Check the map structure independently of catalog availability. Raise `ValueError` for invalid entries. |
+
+Supply the current and previous fallback maps to count reserve pairs in component runs and assignment bounds. The offline recommender compares primary models only. It rejects both runtime maps.
 
 The first two functions live in `routing_plan.py`. The validator and runtime API live in `router.py`. [Planning examples and assumptions](../SELECTIVE_ROUTING.md#integration).
 
@@ -18,7 +20,7 @@ The first two functions live in `routing_plan.py`. The validator and runtime API
 
 | Symbol | Purpose |
 | --- | --- |
-| `route_request(catalog, request, options=None)` | Selects the lowest-cost qualifying model without invoking any adapter. |
+| `route_request(catalog, request, options=None)` | Selects the cheapest qualifying primary or an eligible reserve without invoking an adapter. |
 | `dispatch_step(catalog, adapters, request, *, payload=None, classifier=None, options=None)` | Selects a model and invokes `adapters[model_id](payload, decision)` once. |
 | `AgentStepRouter(catalog, adapters, *, classifier=None, options=None)` | Thin convenience wrapper exposing `.route(request)` and `.run_step(request, payload=None)`. |
 | `compute_buffered_output_tokens(output_tokens, output_growth_factor)` | Computes `ceil(Decimal(output_tokens) * Decimal(output_growth_factor))`. |
@@ -81,6 +83,7 @@ Complexity is **always explicit and caller-supplied** unless you pass a `classif
 | `default_uncertainty_multiplier` | `1.0` | Fallback `uncertainty_multiplier` (`>= 0`). |
 | `require_quality_evidence` | `False` | Boolean only (`True`/`False`); other types, including `None`, return `no_match`/`input_errors`. Requires valid task quality evidence + margin even when no `min_quality` floor is set. |
 | `task_routes` | Omitted | Optional non-empty dict of task names to lists or tuples of one or two distinct, trimmed model IDs. Explicit `None` is invalid. Requires an effective quality floor. |
+| `task_fallbacks` | Omitted | Optional dict mapping a task in `task_routes` to one distinct, trimmed reserve ID. Requires `task_routes`. The request allowlist and all qualification checks still apply. |
 | `complexity_requirements` | `DEFAULT_COMPLEXITY_REQUIREMENTS` | Non-empty dict overriding tier definitions. |
 
 The entire complexity map is validated before request processing, including unused tiers. Keys must be nonempty strings (not whitespace-only), and each tier must be a dict containing only `min_quality` and/or `required_capabilities`. Unknown keys (including typos) are rejected. Non-`None` `min_quality` values must be finite numbers in `[0, 1]` (not booleans); non-`None` `required_capabilities` must be lists/tuples of nonempty, non-whitespace strings. Both fields may be omitted or `None`; empty capability sequences are valid. Malformed configuration returns `no_match` with `input_errors`, without invoking an adapter or mutating caller inputs.
@@ -93,24 +96,27 @@ The request summary adds the following fields for a valid assignment.
 
 | Field | Meaning |
 | --- | --- |
-| `route_mode` | `fixed` for one approved ID, `selective` for two |
-| `approved_model_ids` | Sorted IDs for the task |
+| `route_mode` | `fixed` for one primary ID, `selective` for two |
+| `approved_model_ids` | Sorted IDs for the task, including the reserve if configured |
 | `effective_model_ids` | IDs after applying the request allowlist, before the other checks |
+| `fallback_model_id` | Approved reserve for this task, present only when configured |
+| `fallback_checked` | With a configured reserve, true only when no primary qualified and the reserve was evaluated |
 
-The candidate list covers the approved task pool. Models outside the pool never enter ranking. Without `task_routes`, the router considers the full catalog.
+The candidate list covers only evaluated models. If any primary qualifies, the reserve stays out of ranking even if cheaper. Models outside the pool never enter ranking. Without `task_routes`, the router considers the full catalog.
 
 ## Returned Results & Error Handling
 
 ### `route_request` return dict
 
 - `status`: `"selected"` or `"no_match"`
+- `next_action`: `dispatch` for a selected model, `review` when no eligible model remains, or `check_inputs` for invalid inputs or a missing required floor. This is a routing decision. The application owns review and should check dispatch status before using a response.
 - `selected`: ranked #1 candidate dict when selected, else `None`
 - `reason`: human-readable summary
 - `candidates`: `qualified + excluded`
 - `qualified`: eligible candidates sorted in exact ranking order (each assigned 1-based `rank`)
 - `excluded`: ineligible candidates sorted by `model_id`, each with every failed check in `exclusions`
 - `request_summary`: normalized request including effective `min_quality`, `required_capabilities`, and `buffered_output_tokens` (`None` on input error)
-- `policy`: `{"name": "lcb-headroom-min-cost", "version": "1.4.0"}`
+- `policy`: `{"name": "lcb-headroom-min-cost", "version": "1.5.0"}`
 - `input_errors`: validation error strings (non-empty for invalid catalog/options/request or duplicate IDs)
 
 Each candidate dict also exposes `cached_pricing_applied` (`bool`) and `estimated_latency_ms` (`float | None`). `request_summary` includes `cached_input_tokens`, `uncached_input_tokens`, `max_latency_ms`, and `allowed_model_ids`.
@@ -152,7 +158,7 @@ Each excluded model collects **all** applicable codes:
 
 ### Exception Propagation
 
-No implicit retries, silent exception catching, or fallback calls occur:
+Fallback selection precedes dispatch. An exception never triggers a second model call.
 
 - If a caller-supplied `adapter` raises an exception, it propagates directly.
 - If a caller-supplied `classifier` raises an exception, it propagates directly.
@@ -165,7 +171,7 @@ No implicit retries, silent exception catching, or fallback calls occur:
 - **Estimates, not enforced limits or guarantees:** `input_tokens`, `cached_input_tokens`, `output_tokens`, and `estimated_latency_ms` are caller-supplied estimates. `max_cost` and `max_latency_ms` filter only against those estimates—they are **not** enforced provider-side output, spend, or SLA caps. Actual usage, billing, and elapsed latency can differ; the integrator must enforce hard limits in its adapter or provider settings as appropriate.
 - **Allowlist is caller-controlled, not automatic governance:** `allowed_model_ids` lets the caller restrict eligible models for sensitive or critical steps; `router.py` does not detect sensitivity, PII, or compliance requirements automatically.
 - **Capabilities filter only:** declared capability tags (such as `"json_mode"`) only filter model selection and do **not** automatically enable provider features; adapters must configure those parameters explicitly in the provider call.
-- **No built-in SDKs, retries, fallbacks, compression, or caching:** adapter lifecycle, timeouts, retry/escalation policies, prompt compression, and caching belong in the calling application.
+- **No built-in SDKs, retries, compression, or caching:** adapter lifecycle, timeouts, retry/escalation policies, prompt compression, and caching belong in the calling application.
 - **Unmodeled operational factors:** rate limits, cache write surcharges, batch discounts, streaming, tool loops, and privacy/data-residency enforcement are out of scope.
 - **Simple linear heuristic:** `score - k * margin` is not a statistical guarantee unless supplied margins are calibrated for the target task distribution.
 - **No novelty, correctness, savings, or optimality claims:** no empirical benchmarks, measured production savings, or global optimality guarantees are claimed.

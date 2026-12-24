@@ -41,7 +41,11 @@ Single-call estimated cost is only a narrow routing signal. To evaluate whether 
 - **Elapsed wall-clock latency:** measure end-to-end step and task time (including queueing, retries, and escalations), not just a static per-model `estimated_latency_ms`.
 - **Reviewer / human effort:** track manual review, correction, or re-run time when outputs fail acceptance criteria.
 
-Retries, escalation/fallback, prompt compression, and provider-side caching are **integrator choices** executed outside `router.py`; log them explicitly in your adapters and evaluation harness.
+## How should I test a fallback?
+
+The tables above exclude reserves. Adding E as a coding fallback takes the selective design to six pairs, three possible assignments and 600 initial runs. Pass the reserve map to `evaluation_plan`. Check that an eligible primary always wins, an eligible fallback receives exactly one call when needed, and a request that exhausts both paths reaches review without blocking the next job.
+
+Track the share of requests that check a fallback, select it and reach review. Include its billed usage, latency, testing and review effort in the comparison. Record retries separately. Fallback selection happens before any provider call.
 
 
 ### Optional Caller-Side Usage Record & Paired Evaluation

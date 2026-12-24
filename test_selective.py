@@ -236,3 +236,94 @@ class TestReleasePlan(TestCase):
         self.assertNotIn("SCENARIO_DATA", html)
         self.assertIn('"net":253.6', html)
         self.assertEqual(build.scenario(10000, 90, 200)["mode"], "fixed")
+
+
+class TestFallback(TestCase):
+    reserve = build.RESERVE
+    catalog = CATALOG + [reserve]
+    options = {**OPTIONS, "task_fallbacks": {"coding": reserve["id"]}}
+
+    def test_cheaper_reserve_never_competes_with_eligible_primary(self):
+        for pool in (self.catalog, self.catalog[::-1]):
+            out = router.route_request(pool, request("high"), self.options)
+            self.assertFalse(out["request_summary"]["fallback_checked"])
+            self.assertEqual(out["selected"]["model_id"], D)
+            self.assertEqual(len(out["candidates"]), 2)
+
+    def test_classifier_then_single_fallback_dispatch(self):
+        primary, backup = Mock(), Mock(return_value="done")
+        classify = Mock(return_value="high")
+        app = router.AgentStepRouter(
+            self.catalog, {C: primary, D: primary, self.reserve["id"]: backup},
+            options=self.options, classifier=classify,
+        )
+        req = dict(request(None), max_cost=0.00750)
+        before = deepcopy((req, self.catalog, self.options))
+        result = app.run_step(req, payload="query")
+        decision = result["decision"]
+        self.assertEqual(result["status"], "dispatched")
+        self.assertEqual(result["response"], "done")
+        self.assertEqual(result["model_id"], self.reserve["id"])
+        self.assertEqual(decision["next_action"], "dispatch")
+        self.assertTrue(decision["request_summary"]["fallback_checked"])
+        self.assertEqual({m["model_id"] for m in decision["excluded"]}, {C, D})
+        classify.assert_called_once()
+        primary.assert_not_called()
+        backup.assert_called_once_with("query", decision)
+        self.assertEqual((req, self.catalog, self.options), before)
+
+    def test_same_checks_and_review_on_exhaustion(self):
+        adapter = Mock()
+        for limits, code in [
+            ({"max_cost": 0.00550}, "budget_headroom_exceeded"),
+            ({"allowed_model_ids": [C, D]}, "not_in_allowlist"),
+            ({"max_latency_ms": 5000}, "latency_limit_exceeded"),
+            ({"min_quality": 0.89}, "quality_lcb_below_threshold"),
+            ({"input_tokens": 300000}, "context_limit_exceeded"),
+            ({"required_capabilities": ["unknown"]}, "missing_capability"),
+        ]:
+            with self.subTest(limits=limits):
+                req = {**request("high"), "max_cost": 0.00750, **limits}
+                out = router.dispatch_step(
+                    self.catalog, {m["id"]: adapter for m in self.catalog}, req, options=self.options
+                )
+                self.assertEqual(out["status"], "no_match")
+                self.assertEqual(out["decision"]["next_action"], "review")
+                reserve = next(m for m in out["decision"]["excluded"] if m["model_id"] == self.reserve["id"])
+                self.assertIn(code, [e["code"] for e in reserve["exclusions"]])
+        adapter.assert_not_called()
+        self.assertEqual(build.fallback_example(0.006)["selected"]["headroom_cost"], 0.006)
+        self.assertEqual(router.route_request(CATALOG, dict(request("high"), max_cost=0), OPTIONS)["next_action"], "review")
+
+    def test_invalid_configuration_never_invokes_classifier(self):
+        callback = Mock()
+        for mapping in (None, [], {"other": A}, {"coding": C}, {"coding": " "},
+                        {"coding": [A]}, {"coding": "retired"}):
+            out = router.dispatch_step(
+                CATALOG, {}, request(None), classifier=callback,
+                options={**OPTIONS, "task_fallbacks": mapping},
+            )
+            self.assertTrue(out["decision"]["input_errors"])
+            self.assertEqual(out["decision"]["next_action"], "check_inputs")
+        callback.assert_not_called()
+        out = router.route_request(CATALOG, request("high"), {"task_fallbacks": {"coding": D}})
+        self.assertTrue(out["input_errors"])
+
+    def test_fixed_primary_and_release_scope(self):
+        primary = {"coding": [C]}
+        fallback = {"coding": D}
+        opts = {"task_routes": primary, "task_fallbacks": fallback}
+        self.assertEqual(router.route_request(CATALOG, request("high"), opts)["selected"]["model_id"], D)
+        swapped = evaluation_plan(
+            {"coding": [D]}, task_fallbacks={"coding": C}, cases_per_pair=100,
+            previous_routes=primary, previous_fallbacks=fallback,
+        )
+        self.assertEqual(swapped["component_runs"], 0)
+        self.assertEqual(swapped["routing_replay_tasks"], ["coding"])
+        plan = evaluation_plan(
+            SELECTIVE, previous_routes=SELECTIVE, task_fallbacks=self.options["task_fallbacks"],
+            cases_per_pair=100,
+        )
+        self.assertEqual(plan["component_runs"], 100)
+        self.assertEqual(plan["supported_pairs"], 6)
+        self.assertEqual(plan["assignment_upper_bound"], 3)

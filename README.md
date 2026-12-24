@@ -20,7 +20,7 @@ The pairs add up. The choices along a path multiply. Four independent choices at
 
 The counts above exclude two kinds of work.
 
-- **Routing decisions.** Check that routine and difficult requests reach eligible models. Test boundary cases and what happens when none qualifies.
+- **Routing decisions.** Check that routine and difficult requests reach eligible models. Test boundary cases, fallback selection and handoff to review.
 - **Whole workflows.** Replay reachable paths where a bad handoff would matter. For example, a tool can return 12,500 cents correctly and a downstream agent can still report $12,500 instead of $125.
 
 ## When would I route?
@@ -33,11 +33,14 @@ Keep the extra route if it meets a requirement the fixed setup misses at an acce
 
 1. **Compare options offline.** The planner compares single models and pairs using your traffic, prices and quality scores. It prefers one model unless a pair covers otherwise unmet needs or saves money after extra testing and maintenance.
 2. **Approve the choices.** Test the recommendation on separate examples. You decide which models each task may use.
-3. **Route each request.** Your application or classifier supplies the difficulty. The router chooses the least expensive approved model that meets the request’s requirements.
+3. **Route each request.** Your application or classifier supplies the difficulty. The router chooses the least expensive qualifying primary.
+4. **If no primary qualifies, check the fallback.** The router applies the same requirements to one pre-approved reserve. If that also fails or no fallback is configured, the application can hold just this request for review.
 
-![For routine coding, C and D both qualify and C costs less. For complex coding, only D qualifies. If neither qualifies, the router stops.](docs/diagrams/coding.svg)
+![For routine coding, C and D both qualify and C costs less. For complex coding, only D qualifies. If neither qualifies, check an approved fallback or request review.](docs/diagrams/coding.svg)
 
-Tell the [release planner](SELECTIVE_ROUTING.md#3-plan-release-tests) which prompts or models changed. It lists the combinations to retest and the tasks that need a workflow review.
+For example, suppose C misses the quality minimum and D exceeds the budget. A slower model E can handle the request if it meets both limits and the latency target. Configure it in `task_fallbacks`. E never competes on price with an eligible primary. [Run the fallback example](docs/INTEGRATION.md#handle-a-request-when-no-primary-qualifies).
+
+The table above excludes E. Adding it to the selective setup brings the total to six pairs and 600 initial component runs. Tell the [release planner](SELECTIVE_ROUTING.md#3-plan-release-tests) which prompts or models changed. It lists the combinations to retest and the tasks that need a workflow review.
 
 ## Try it offline
 

@@ -18,7 +18,7 @@ Separate three decisions:
    cases and the complete workflow. Approve the map explicitly. A newly added
    catalog entry must never expand it.
 3. **Runtime.** Apply the approved map before qualification and ranking.
-   Keep every existing constraint. No automatic retry, promotion or fallback.
+   Check an approved fallback only when all primaries fail. Keep every constraint.
 
 This reduces the number of combinations the team must support. Filtering a
 catalog in Python alone would save no model evaluations.
@@ -27,8 +27,8 @@ catalog in Python alone would save no model evaluations.
 
 | ID | Required behaviour |
 | --- | --- |
-| R1 | With no route map, preserve the current API, selection and dispatch behaviour. With a map, support one fixed ID or two eligible IDs per task. Reject empty, malformed, ambiguous or unknown assignments. |
-| R2 | A request allowlist can only narrow the approved set. Require task evidence and a quality floor in selective mode. Keep complexity, context, headroom, budget, latency and capability checks. An unqualified fixed model yields no match. |
+| R1 | With no route map, preserve the current API, selection and dispatch behaviour. With a map, support one fixed ID or two primary IDs per task plus one optional approved fallback. Reject empty, malformed, ambiguous or unknown assignments. |
+| R2 | A request allowlist can only narrow the approved set. Require task evidence and a quality floor in selective mode. Keep complexity, context, headroom, budget, latency and capability checks. Apply identical checks to the fallback. Return a review action when no approved model qualifies. |
 | R3 | Report mode, approved IDs and effective IDs. Keep routing deterministic and ensure both dispatch APIs enforce the same boundary, including after classification. |
 | R4 | For one task, prefer the best feasible fixed model unless a pair covers otherwise unserviceable requests or beats it after incremental costs. Require full coverage of supplied cases. Never silently drop hard cases or apply a recommendation. |
 | R5 | Produce a deterministic component test plan for initial sign-off and changes to prompts, models or routes. Deduplicate overlapping changes. Surface removed pairs and separate routing and workflow checks. |
@@ -95,12 +95,14 @@ classifier, tools and adapters. Compare final answer quality, latency and total
 cost including failures. Only then deploy the reviewed configuration.
 
 ```mermaid
-flowchart LR
-    A["Approved IDs for this task"] --> B["Intersect request allowlist"]
+flowchart TD
+    A["Approved primaries for this task"] --> B["Intersect request allowlist"]
     B --> C["Check quality, capabilities and limits"]
     C --> D{"Any qualify?"}
     D -->|Yes| E["Choose the lowest estimated cost"]
-    D -->|No| F["Return no_match"]
+    D -->|No| F{"Approved fallback passes the same checks?"}
+    F -->|Yes| G["Select fallback"]
+    F -->|No| H["Return no_match for application review"]
 ```
 
 Use exact, versioned model IDs in the catalog, route map and adapter keys.
@@ -114,7 +116,13 @@ A request needs a task and either an explicit quality floor or a tier providing
 one. In dispatch a classifier may supply that tier. A fixed assignment still
 needs to pass all gates. Inspect `decision["request_summary"]` for
 `route_mode`, `approved_model_ids` and the intersection `effective_model_ids`
-before other gates. Inspect `excluded` for reasons within the approved pool.
+before other gates. Inspect `excluded` for reasons within the evaluated pool.
+
+Set `options["task_fallbacks"]` to a map such as `{"coding": "reserve-e"}` when
+the catalog and adapters include that approved model. The reserve must be
+distinct from the task’s primaries. Check `decision["next_action"]` to distinguish
+a valid request needing review from an input error. The caller owns the review
+queue. A missing adapter or failed provider call never triggers another call.
 
 ### 3. Plan release tests
 
@@ -149,6 +157,9 @@ assert plan["workflow_review_tasks"] == ["coding", "reasoning"]
 The overlap, coding on C, is counted once. A zero in the last row still
 requires replaying coding decisions and checking affected workflows.
 
+- Include `task_fallbacks` and `previous_fallbacks` when the corresponding maps
+  have reserves. Each extra task–model pair adds component tests. Swapping a
+  primary and its reserve requires routing replay even when the pairs are unchanged.
 - Omit `previous_routes` for initial qualification. Otherwise supply the last
   approved map. The planner identifies new and retired pairs automatically.
 - For a model replacement, change its versioned ID in the routes, catalog and
@@ -166,7 +177,7 @@ requires replaying coding decisions and checking affected workflows.
 
 ## Scope
 
-This is a deterministic, per-task optimizer with a two-model cap. It assumes
+This is a deterministic, per-task optimizer with a two-primary cap. The offline optimizer excludes reserves. It assumes
 representative traffic and trusted task-level quality estimates. Missing or
 biased examples, stale evidence, correlated errors, variable output lengths and
 shared costs across tasks can change the real outcome. There is no automatic

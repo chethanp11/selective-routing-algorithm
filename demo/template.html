@@ -376,6 +376,17 @@
         component runs. Workflow and router tests are additional.
       </div>
       <details>
+        <summary>What if neither C nor D qualifies?</summary>
+        <p>In this separate example, a complex request needs a score of 0.85.
+          C scores 0.83 and D needs $0.00800 with room for a longer answer.
+          The team also approves a slower fallback, E, which scores 0.88 and needs $0.00600.</p>
+        <p>With a $0.00750 limit, the router selects <strong id="fallback"></strong>.
+          At $0.00550, the next action is <strong id="exhausted"></strong>.
+          The app can hold this request for review and continue with the next one.</p>
+        <p>E adds a sixth task–model pair and 100 initial tests. The comparison above
+          keeps the original four models and excludes E.</p>
+      </details>
+      <details>
         <summary>Assumptions and model IDs</summary>
         <p>
           Each coding request uses 1,000 input and 200 output tokens. Routine requests use the
@@ -505,6 +516,8 @@
       sliders.forEach((s) => (s.oninput = display));
       changes.onchange = display;
       el("reset").onclick = reset;
+      set("fallback", data.fallback);
+      set("exhausted", data.exhausted);
       reset();
     </script>
   </body>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="618" viewBox="0 0 900 618" role="img" aria-labelledby="title desc">
 <title id="title">Selective routing architecture</title>
-<desc id="desc">A planner proposes one or two models per task. A human approves a map. The router enforces the map, validates each request and selects an eligible model. A release planner scopes future regression tests.</desc>
+<desc id="desc">A planner proposes one or two models per task. A human approves a map. The router enforces the map, validates each request and checks the approved fallback if no primary qualifies. The app handles review if needed. A release planner scopes future regression tests.</desc>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#64748B"/></marker></defs>
 <rect x="1" y="1" width="898" height="616" rx="20" fill="#F8FAFC" stroke="#CBD5E1"/>
 <text x="26" y="43" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="25" text-anchor="start" fill="#0F172A">Before release</text>
@@ -25,21 +25,21 @@
 <text x="151.0" y="335" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#075985">request constraints</text>
 <rect x="324" y="252" width="252" height="108" rx="13" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="1.6"/>
 <text x="450.0" y="284" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#065F46">Router</text>
-<text x="450.0" y="312" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#065F46">Check approved models</text>
-<text x="450.0" y="335" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#065F46">and rank eligible ones</text>
+<text x="450.0" y="312" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#065F46">Check primaries first</text>
+<text x="450.0" y="335" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#065F46">then fallback if needed</text>
 <rect x="624" y="252" width="250" height="108" rx="13" fill="#FFEDD5" stroke="#FDBA74" stroke-width="1.6"/>
 <text x="749.0" y="284" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#9A3412">Approved map</text>
-<text x="749.0" y="312" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9A3412">One or two model IDs</text>
-<text x="749.0" y="335" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9A3412">per task</text>
+<text x="749.0" y="312" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9A3412">One or two primaries</text>
+<text x="749.0" y="335" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9A3412">and optional fallback</text>
 <path d="M749 171 V249" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
 <path d="M276 306 H321" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
 <path d="M624 306 H579" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
 <path d="M450 360 V394 H154 V427" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
 <path d="M450 360 V427" stroke="#64748B" stroke-width="2.5" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
 <rect x="26" y="430" width="250" height="105" rx="13" fill="#FFE4E6" stroke="#FDA4AF" stroke-width="1.6"/>
-<text x="151.0" y="462" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#9F1239">No match</text>
-<text x="151.0" y="490" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9F1239">Stop if no approved</text>
-<text x="151.0" y="513" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9F1239">model qualifies</text>
+<text x="151.0" y="462" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#9F1239">Request review</text>
+<text x="151.0" y="490" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9F1239">If no model qualifies,</text>
+<text x="151.0" y="513" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#9F1239">return to the app</text>
 <rect x="324" y="430" width="252" height="105" rx="13" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.6"/>
 <text x="450.0" y="462" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="21" text-anchor="middle" fill="#075985">Optional dispatch</text>
 <text x="450.0" y="490" font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="17" text-anchor="middle" fill="#075985">Invoke the selected</text>

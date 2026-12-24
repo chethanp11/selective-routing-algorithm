@@ -5,7 +5,9 @@ from itertools import combinations
 from math import prod
 from typing import Any
 
-from router import _exact_cost, _is_finite_number, route_request, validate_task_routes
+from router import (
+    _exact_cost, _is_finite_number, route_request, validate_task_fallbacks, validate_task_routes,
+)
 
 
 def recommend_route(
@@ -23,8 +25,10 @@ def recommend_route(
     """
     if not _is_finite_number(extra_pair_cost) or extra_pair_cost < 0:
         raise ValueError("extra_pair_cost must be a finite non-negative period cost.")
-    if options is not None and (not isinstance(options, dict) or "task_routes" in options):
-        raise ValueError("Pass shared router options without task_routes and a curated catalog.")
+    if options is not None and (
+        not isinstance(options, dict) or "task_routes" in options or "task_fallbacks" in options
+    ):
+        raise ValueError("Pass a curated catalog and shared options without task_routes or task_fallbacks.")
     if not isinstance(workload, (list, tuple)) or not workload:
         raise ValueError("Supply at least one (request, count) row.")
 
@@ -118,6 +122,8 @@ def evaluation_plan(
     *,
     cases_per_pair: int,
     previous_routes: dict | None = None,
+    task_fallbacks: dict | None = None,
+    previous_fallbacks: dict | None = None,
     changed_tasks: tuple[str, ...] | list[str] = (),
     changed_models: tuple[str, ...] | list[str] = (),
     ranking_changed: bool = False,
@@ -131,6 +137,10 @@ def evaluation_plan(
     validate_task_routes(routes)
     if previous_routes is not None:
         validate_task_routes(previous_routes)
+    reserves = {} if task_fallbacks is None else task_fallbacks
+    old_reserves = {} if previous_fallbacks is None else previous_fallbacks
+    validate_task_fallbacks(routes, reserves)
+    validate_task_fallbacks(previous_routes or {}, old_reserves)
     if type(cases_per_pair) is not int or cases_per_pair <= 0:
         raise ValueError("cases_per_pair must be a positive integer.")
     if not isinstance(ranking_changed, bool):
@@ -139,8 +149,8 @@ def evaluation_plan(
     def pairs(mapping):
         return {(task, mid) for task, ids in mapping.items() for mid in ids}
 
-    current = pairs(routes)
-    previous = pairs(previous_routes or {})
+    current = pairs(routes) | set(reserves.items())
+    previous = pairs(previous_routes or {}) | set(old_reserves.items())
     all_pairs = current | previous
     for changes, known in (
         (changed_tasks, {task for task, _ in all_pairs}),
@@ -157,18 +167,21 @@ def evaluation_plan(
     )
     removed = previous - current
     impacted = {task for task, _ in retest | removed}
+    # Swapping primary and reserve changes routing even if pair coverage is identical.
+    impacted.update(task for task, _ in reserves.items() ^ old_reserves.items())
     if ranking_changed:
         impacted.update(task for task, ids in routes.items() if len(ids) == 2)
     return {
         "supported_pairs": len(current),
-        "assignment_upper_bound": prod(len(ids) for ids in routes.values()),
+        "assignment_upper_bound": prod(len(ids) + (task in reserves) for task, ids in routes.items()),
         "retest_pairs": sorted(retest),
         "retired_pairs": sorted(removed),
         "component_runs": len(retest) * cases_per_pair,
         "routing_replay_tasks": sorted(
             task
             for task in impacted
-            if len(routes.get(task, ())) == 2 or len((previous_routes or {}).get(task, ())) == 2
+            if task in reserves or task in old_reserves
+            or len(routes.get(task, ())) == 2 or len((previous_routes or {}).get(task, ())) == 2
         ),
         "workflow_review_tasks": sorted(impacted),
     }

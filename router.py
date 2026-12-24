@@ -16,7 +16,8 @@ Policy: LCB + Headroom Min-Cost (`lcb-headroom-min-cost`)
    ``status="no_match"`` rather than silently relaxing constraints.
 
 Optional options["task_routes"] limits a task to one fixed model or two
-approved alternatives. Requests may further restrict the pool, never widen it.
+approved peers. An optional task_fallbacks entry names one separately approved
+reserve, checked only if no primary qualifies. All request limits still apply.
 Selective routing requires task-specific evidence and an effective quality floor.
 
 Dispatch guarantees:
@@ -37,7 +38,7 @@ import math
 from typing import Any
 
 POLICY_NAME = "lcb-headroom-min-cost"
-POLICY_VERSION = "1.4.0"
+POLICY_VERSION = "1.5.0"
 
 DEFAULT_COMPLEXITY_REQUIREMENTS: dict[str, dict[str, Any]] = {
     "low": {"min_quality": 0.70, "required_capabilities": ()},
@@ -284,6 +285,7 @@ def _no_match_result(
 ) -> dict[str, Any]:
     return {
         "status": "no_match",
+        "next_action": "check_inputs",
         "selected": None,
         "reason": reason,
         "candidates": [],
@@ -872,14 +874,26 @@ def validate_task_routes(routes: Any) -> None:
             )
 
 
+def validate_task_fallbacks(routes: dict, fallbacks: Any) -> None:
+    """Check optional reserves against a validated primary map."""
+    if not isinstance(fallbacks, dict):
+        raise ValueError("task_fallbacks must be a dict.")
+    for task, mid in fallbacks.items():
+        if task not in routes:
+            raise ValueError(f"No primary route for task_fallbacks[{task!r}].")
+        if not isinstance(mid, str) or not mid or mid != mid.strip() or mid in routes[task]:
+            raise ValueError(f"task_fallbacks[{task!r}] requires a distinct, trimmed model ID.")
+
+
 def route_request(
     catalog: Any,
     request: Any,
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Select the lowest-cost qualifying model for a single agent step.
+    """Select the cheapest qualifying primary, then check an approved reserve if needed.
 
     Returns a dictionary containing ``status`` (``"selected"`` or ``"no_match"``),
+    ``next_action`` (dispatch, review or check_inputs),
     ``selected`` candidate dict (or ``None``), ``reason``, ``candidates``,
     ``qualified``, ``excluded``, ``request_summary``, ``policy``, and ``input_errors``.
     """
@@ -958,10 +972,17 @@ def route_request(
             errors,
         )
 
+    fallback = None
+    if "task_fallbacks" in opts and "task_routes" not in opts:
+        message = "task_fallbacks requires task_routes."
+        return _no_match_result(message, policy, [message])
+
     if "task_routes" in opts:
         routes = opts["task_routes"]
         try:
             validate_task_routes(routes)
+            fallbacks = opts.get("task_fallbacks", {})
+            validate_task_fallbacks(routes, fallbacks)
         except ValueError as exc:
             return _no_match_result(f"Invalid options: {exc}", policy, [str(exc)])
 
@@ -970,7 +991,9 @@ def route_request(
             message = f"No approved task_routes entry for task {task!r}."
             return _no_match_result(message, policy, [message])
 
-        approved = sorted(routes[task])
+        fallback_id = fallbacks.get(task)
+        primary_ids = routes[task]
+        approved = sorted([*primary_ids, fallback_id] if fallback_id else primary_ids)
         catalog = [
             model for model in catalog
             if isinstance(model, dict) and model.get("id") in approved
@@ -981,7 +1004,12 @@ def route_request(
             return _no_match_result(message, policy, [message])
 
         allowed = normalized["allowed_model_ids"]
-        normalized["route_mode"] = "fixed" if len(approved) == 1 else "selective"
+        if fallback_id:
+            fallback = next(model for model in catalog if model["id"] == fallback_id)
+            catalog = [model for model in catalog if model["id"] != fallback_id]
+            normalized["fallback_model_id"] = fallback_id
+            normalized["fallback_checked"] = False
+        normalized["route_mode"] = "fixed" if len(primary_ids) == 1 else "selective"
         normalized["approved_model_ids"] = approved
         normalized["effective_model_ids"] = [
             mid for mid in approved if allowed is None or mid in allowed
@@ -996,6 +1024,11 @@ def route_request(
             return result
 
     evaluated = [_evaluate_model(model, normalized, opts) for model in catalog]
+    # Keep the reserve out of price competition. Reuse the exact same gates.
+    if fallback is not None and all(key is None for _, key in evaluated):
+        evaluated.append(_evaluate_model(fallback, normalized, opts))
+        normalized["fallback_checked"] = True
+
     qualified_pairs = sorted(
         ((rank_key, candidate) for candidate, rank_key in evaluated if rank_key is not None),
         key=lambda pair: pair[0],
@@ -1010,7 +1043,9 @@ def route_request(
     )
 
     selected = qualified[0] if qualified else None
-    if selected is not None:
+    if selected is not None and normalized.get("fallback_checked"):
+        reason = f"No primary qualified. Selected approved fallback {selected['model_id']}."
+    elif selected is not None:
         suffix = "" if len(qualified) == 1 else "s"
         reason = (
             f"Selected {selected['model_id']} as the lowest estimated cost "
@@ -1025,6 +1060,7 @@ def route_request(
 
     return {
         "status": "selected" if selected is not None else "no_match",
+        "next_action": "dispatch" if selected is not None else "review",
         "selected": selected,
         "reason": reason,
         "candidates": qualified + excluded,
@@ -1052,7 +1088,8 @@ def dispatch_step(
     provided is ``classifier(payload, request)`` invoked to supply it, after
     request/options validation. Its result must be a non-empty configured tier.
 
-    No implicit fallback, retry, or exception swallowing is performed:
+    Selection includes any approved reserve. Inspect decision["next_action"]
+    on no_match. Queueing a review remains the application's responsibility.
     - ``no_match`` and ``missing_adapter`` return without calling any model.
     - Exceptions from ``classifier`` or the selected adapter propagate directly.
     """

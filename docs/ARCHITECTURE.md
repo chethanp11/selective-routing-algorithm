@@ -9,16 +9,18 @@
 | Stage | Owner | Input and output |
 | --- | --- | --- |
 | Design | [Offline planner](../routing_plan.py) | Compare one model and pairs on the same representative cases. Return a recommendation and its cost assumptions. |
-| Approval | Application team | Validate on held-out workflows. Approve a map of task names to one or two exact model IDs. |
-| Request | [Router](../router.py) | Apply the map, request restrictions, quality and resource limits. Select the cheapest qualifying model or report why none qualified. |
+| Approval | Application team | Validate on held-out workflows. Approve a map of task names to one or two primary IDs and optionally a separate fallback ID. |
+| Request | [Router](../router.py) | Apply the map, request restrictions, quality and resource limits. Rank primaries first. If all fail, check the approved fallback or request review. |
 | Execution | Application adapter | Invoke the selected model once, if requested. The application owns credentials, timeouts, budgets and any retries. |
 | Change | [Release planner](../routing_plan.py) | Compare old and new maps alongside declared changes. Identify component tests and affected workflows. |
 
 Only the runtime and the approved configuration are needed on the request path. Recommendations never modify production assignments automatically. Without a map, the original router considers the full catalog.
 
-## Why the two-model limit matters
+## Why limit the primary models?
 
-For one task and *M* candidate models, the planner compares at most *M* single models and *M(M−1)/2* pairs. It uses existing evidence to score these choices. It makes no live model calls. A fixed task offers one assignment, a selective task offers two. If *K* tasks each have two alternatives and every task runs once, there are at most 2ᴷ assignments across the workflow.
+For one task and *M* candidate models, the planner compares at most *M* single models and *M(M−1)/2* pairs. It uses existing evidence to score these choices. It makes no live model calls. Without a reserve, a fixed task offers one assignment, a selective task offers two. If *K* tasks each have two alternatives and every task runs once, there are at most 2ᴷ assignments across the workflow.
+
+A reserve adds one possible model assignment for its task. The release planner counts it when you supply `task_fallbacks`. Review is an application action and adds no model pair.
 
 When you change the approved map, review both the [release scope](../SELECTIVE_ROUTING.md#3-plan-release-tests) and [end-to-end outcomes](EVALUATION.md). A change in one model’s output can affect later steps.
 
@@ -26,7 +28,8 @@ When you change the approved map, review both the [release scope](../SELECTIVE_R
 
 1. **Validation & complexity source:** Routing validation runs first; input errors return without invoking the classifier. A valid no-match result is not an input error. If the caller provides a non-empty `complexity` on a valid `request` dict, it is used directly (`complexity_source="caller"`). Otherwise, if a `classifier` callable was provided (and `request` is a dict), `classifier(payload, request)` runs once with the original request, then the returned complexity is added to a shallow copy for routing (`complexity_source="classifier"`); any exception raised by the classifier propagates directly. With neither, `complexity_source` is `"none"`.
 2. **Selection & qualification (`route_request`):** Validates `options`, `catalog` (including unique trimmed model IDs), and `request`; evaluates models within the configured task pool (the entire catalog by default); and ranks qualified models with the transitive exact `Decimal` tuple key.
-3. **No-match path:** If validation fails, no model qualifies, or a classifier returns an invalid, empty, or unknown tier, `dispatch_step` returns `status="no_match"` with `adapter_called=False`, `response=None`, and full diagnostics in `decision`. No adapter is invoked.
+   If all primaries fail, evaluate the configured reserve once under identical constraints. A qualifying reserve is the only candidate eligible for dispatch. No primary model has been called.
+3. **No-match path:** If validation fails, no model qualifies, or a classifier returns an invalid, empty, or unknown tier, `dispatch_step` returns `status="no_match"` with `adapter_called=False`, `response=None`, and full diagnostics in `decision`. The application can use `decision["next_action"]` to hold the request for review or correct invalid inputs.
 4. **Adapter check:** If a model is selected, `dispatch_step` checks that `adapters` is a `Mapping` with a callable registered under `model_id`. If not, it returns `status="missing_adapter"` with `adapter_called=False` and does **not** fall back to another model.
 5. **Single dispatch:** Otherwise `adapter(payload, decision)` is invoked exactly once. Any exception propagates directly to the caller (no retries or implicit fallback); a returned value is wrapped in the `status="dispatched"` envelope alongside `model_id`, `complexity_source`, and `decision`.
 
@@ -44,7 +47,9 @@ flowchart TD
     RunClassifier["Call classifier(payload, request) (errors propagate; shallow copy; source = classifier)"]
     NoComplexity["Leave complexity unset (complexity_source = none)"]
     Route["route_request: validate options, unique trimmed IDs, request; apply task routes and qualification gates; rank by exact Decimal key"]
-    Qualified{"status == selected?"}
+    Qualified{"Primary selected?"}
+    Backup{"Approved fallback passes the same gates?"}
+    Review["Return no_match with review action"]
     NoMatch["Return status = no_match (adapter_called = False, response = None, no adapter invoked)"]
     HasAdapter{"adapters is Mapping and adapters[model_id] is callable?"}
     MissingAdapter["Return status = missing_adapter (adapter_called = False, response = None, no fallback)"]
@@ -68,8 +73,12 @@ flowchart TD
     ValidTier -- "No" --> NoMatch
     ValidTier -- "Yes" --> Route
     NoComplexity --> Route
-    Route --> Qualified
-    Qualified -- "No" --> NoMatch
+    Route --> Floor{"Quality floor present if required?"}
+    Floor -- "No" --> NoMatch
+    Floor -- "Yes" --> Qualified
+    Qualified -- "No" --> Backup
+    Backup -- "Yes" --> HasAdapter
+    Backup -- "No" --> Review
     Qualified -- "Yes" --> HasAdapter
     HasAdapter -- "No" --> MissingAdapter
     HasAdapter -- "Yes" --> Invoke
