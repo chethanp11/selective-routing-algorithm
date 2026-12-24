@@ -295,6 +295,24 @@ class TestFallback(TestCase):
         self.assertEqual(build.fallback_example(0.006)["selected"]["headroom_cost"], 0.006)
         self.assertEqual(router.route_request(CATALOG, dict(request("high"), max_cost=0), OPTIONS)["next_action"], "review")
 
+    def test_review_does_not_block_the_next_request(self):
+        calls = []
+
+        def record(job, decision):
+            calls.append((job, decision["selected"]["model_id"]))
+
+        app = router.AgentStepRouter(
+            self.catalog, {m["id"]: record for m in self.catalog}, options=self.options
+        )
+        results = [
+            app.run_step(dict(request("high"), max_cost=limit), payload=job)
+            for job, limit in enumerate([0.00750, 0.00550, 0.00800])
+        ]
+        self.assertEqual([r["status"] for r in results], ["dispatched", "no_match", "dispatched"])
+        self.assertEqual(results[1]["decision"]["next_action"], "review")
+        self.assertFalse(results[1]["adapter_called"])
+        self.assertEqual(calls, [(0, self.reserve["id"]), (2, D)])
+
     def test_invalid_configuration_never_invokes_classifier(self):
         callback = Mock()
         for mapping in (None, [], {"other": A}, {"coding": C}, {"coding": " "},
