@@ -2,7 +2,7 @@
 
 Open [index.html](index.html) from a local copy. Try **Conversation**, **Extra review** and **Analyst**. Use **Trace a request** to see where a summary falls short. **Plan tests** shows why a seemingly small change reaches downstream teams.
 
-[Article and interactive lab](https://chethan-space.vercel.app/insights/when-is-a-second-model-worth-it) · [How assignments multiply](https://www.youtube.com/watch?v=fV84oBQuaVo&t=24s)
+[When Does Model Routing Become Economically Justified?](https://chethan-space.vercel.app/insights/when-is-a-second-model-worth-it) · [How assignments multiply](https://www.youtube.com/watch?v=fV84oBQuaVo&t=24s)
 
 [Watch the cost comparison](https://www.youtube.com/watch?v=PkHlRWbKfAc) · [Replay a missed variance](https://www.youtube.com/watch?v=HVwal_nJEIg&t=56s)
 

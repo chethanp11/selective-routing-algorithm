@@ -6,7 +6,7 @@ Imagine you change the prompt that writes a query. Which models could receive th
 
 ## Try a card portfolio
 
-[The Cost of Choosing the Wrong Model](https://chethan-space.vercel.app/insights/when-is-a-second-model-worth-it) · [Evaluation walkthrough](https://www.youtube.com/watch?v=fV84oBQuaVo)
+[When Does Model Routing Become Economically Justified?](https://chethan-space.vercel.app/insights/when-is-a-second-model-worth-it) · [Evaluation walkthrough](https://www.youtube.com/watch?v=fV84oBQuaVo)
 
 [Watch the cost comparison](https://www.youtube.com/watch?v=PkHlRWbKfAc) · [Replay a missed variance](https://www.youtube.com/watch?v=HVwal_nJEIg&t=56s) · [Lab guide](lab/README.md)
 
