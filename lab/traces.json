@@ -1,0 +1,297 @@
+{
+  "replays": [
+    {
+      "case": "summary",
+      "events": [
+        [
+          "plan",
+          "Capable",
+          0.04
+        ],
+        [
+          "draft",
+          "Small",
+          0.005
+        ]
+      ],
+      "accepted": true,
+      "answer": "Arrears fell from 3.2% to 2.8%. Losses rose by $20,000."
+    },
+    {
+      "case": "variance",
+      "events": [
+        [
+          "plan",
+          "Capable",
+          0.04
+        ],
+        [
+          "Tool",
+          "Reconcile cohort movements",
+          0
+        ],
+        [
+          "draft",
+          "Medium",
+          0.02
+        ]
+      ],
+      "accepted": true,
+      "answer": "Arrears fell from 3.2% to 2.8%. Losses rose by $20,000. Older cohorts contributed +$25,000 and others −$5,000. Cause remains unproven."
+    },
+    {
+      "case": "hidden",
+      "events": [
+        [
+          "plan",
+          "Capable",
+          0.04
+        ],
+        [
+          "draft",
+          "Small",
+          0.005
+        ],
+        [
+          "Check",
+          "Draft lacks cohort attribution",
+          0
+        ],
+        [
+          "plan",
+          "Capable",
+          0.04
+        ],
+        [
+          "Tool",
+          "Reconcile cohort movements",
+          0
+        ],
+        [
+          "draft",
+          "Medium",
+          0.02
+        ]
+      ],
+      "accepted": true,
+      "answer": "Arrears fell from 3.2% to 2.8%. Losses rose by $20,000. Older cohorts contributed +$25,000 and others −$5,000. Cause remains unproven."
+    },
+    {
+      "case": "offline",
+      "events": [
+        [
+          "plan",
+          "Capable",
+          0.04
+        ],
+        [
+          "Tool",
+          "Reconcile cohort movements",
+          0
+        ],
+        [
+          "draft",
+          "Reserve",
+          0.03
+        ]
+      ],
+      "accepted": true,
+      "answer": "Arrears fell from 3.2% to 2.8%. Losses rose by $20,000. Older cohorts contributed +$25,000 and others −$5,000. Cause remains unproven."
+    },
+    {
+      "case": "exhausted",
+      "events": [
+        [
+          "plan",
+          "Capable",
+          0.04
+        ],
+        [
+          "Tool",
+          "Reconcile cohort movements",
+          0
+        ],
+        [
+          "Hold",
+          "No qualified model",
+          0
+        ]
+      ],
+      "accepted": false
+    },
+    {
+      "case": "missing",
+      "events": [
+        [
+          "plan",
+          "Capable",
+          0.04
+        ],
+        [
+          "Hold",
+          "Unreconciled data",
+          0
+        ]
+      ],
+      "accepted": false
+    }
+  ],
+  "releases": {
+    "prompt": {
+      "supported_pairs": 4,
+      "assignment_upper_bound": 2,
+      "retest_pairs": [
+        [
+          "draft",
+          "Medium"
+        ],
+        [
+          "draft",
+          "Small"
+        ],
+        [
+          "plan",
+          "Capable"
+        ]
+      ],
+      "retired_pairs": [],
+      "component_runs": 300,
+      "routing_replay_tasks": [
+        "draft"
+      ],
+      "workflow_review_tasks": [
+        "draft",
+        "plan"
+      ],
+      "workflow_scope": [
+        "plan",
+        "draft",
+        "check",
+        "release"
+      ],
+      "integration_runs": 11,
+      "effort_hours": 2.591666666666667,
+      "labour_usd": 155.5
+    },
+    "upgrade": {
+      "supported_pairs": 4,
+      "assignment_upper_bound": 2,
+      "retest_pairs": [
+        [
+          "check",
+          "Medium"
+        ],
+        [
+          "draft",
+          "Medium"
+        ]
+      ],
+      "retired_pairs": [],
+      "component_runs": 200,
+      "routing_replay_tasks": [
+        "draft"
+      ],
+      "workflow_review_tasks": [
+        "check",
+        "draft"
+      ],
+      "workflow_scope": [
+        "draft",
+        "check",
+        "release"
+      ],
+      "integration_runs": 9,
+      "effort_hours": 1.7416666666666667,
+      "labour_usd": 104.5
+    },
+    "new": {
+      "supported_pairs": 4,
+      "assignment_upper_bound": 2,
+      "retest_pairs": [
+        [
+          "draft",
+          "Small"
+        ]
+      ],
+      "retired_pairs": [],
+      "component_runs": 100,
+      "routing_replay_tasks": [
+        "draft"
+      ],
+      "workflow_review_tasks": [
+        "draft"
+      ],
+      "workflow_scope": [
+        "draft",
+        "check",
+        "release"
+      ],
+      "integration_runs": 9,
+      "effort_hours": 0.9083333333333333,
+      "labour_usd": 54.5
+    },
+    "policy": {
+      "supported_pairs": 4,
+      "assignment_upper_bound": 2,
+      "retest_pairs": [],
+      "retired_pairs": [],
+      "component_runs": 0,
+      "routing_replay_tasks": [
+        "draft"
+      ],
+      "workflow_review_tasks": [
+        "draft"
+      ],
+      "workflow_scope": [
+        "draft",
+        "check",
+        "release"
+      ],
+      "integration_runs": 9,
+      "effort_hours": 0.075,
+      "labour_usd": 4.5
+    },
+    "fallback": {
+      "supported_pairs": 5,
+      "assignment_upper_bound": 3,
+      "retest_pairs": [
+        [
+          "draft",
+          "Reserve"
+        ]
+      ],
+      "retired_pairs": [],
+      "component_runs": 100,
+      "routing_replay_tasks": [
+        "draft"
+      ],
+      "workflow_review_tasks": [
+        "draft"
+      ],
+      "workflow_scope": [
+        "draft",
+        "check",
+        "release"
+      ],
+      "integration_runs": 9,
+      "effort_hours": 0.9083333333333333,
+      "labour_usd": 54.5
+    },
+    "dependency": {
+      "supported_pairs": 4,
+      "assignment_upper_bound": 2,
+      "retest_pairs": [],
+      "retired_pairs": [],
+      "component_runs": 0,
+      "routing_replay_tasks": [],
+      "workflow_review_tasks": [],
+      "workflow_scope": [
+        "check",
+        "release"
+      ],
+      "integration_runs": 4,
+      "effort_hours": 0.03333333333333333,
+      "labour_usd": 2.0
+    }
+  }
+}

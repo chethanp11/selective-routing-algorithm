@@ -1,0 +1,64 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Routing economics | Portfolio lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#102e50;font:16px/1.45 system-ui;background:#f1f6fc}main{padding:clamp(14px,3vw,32px);max-width:980px;margin:auto}
+header,nav,.line,.metrics,.row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}header{color:#145ab1;font-size:.76rem;letter-spacing:.1em;font-weight:750}
+button,input,select{font:inherit;color:inherit;border:1px solid #b6c9df;background:white;border-radius:7px;padding:9px;min-width:0;max-width:100%}button,select{cursor:pointer}
+nav{margin:18px 0 25px;justify-content:start;gap:6px}button{font-size:14px;font-weight:600}button[aria-pressed=true]{background:#123c75;color:white}
+h2{font-size:clamp(21px,3vw,29px);letter-spacing:-.03em;margin:0 0 10px}h3{margin:6px 0 14px}small,.note{color:#445e79;font-size:14px}
+.panel{padding:20px;background:white;border-radius:13px;border:1px solid #dae4ef;margin:15px 0}
+.metrics{align-items:start;margin:20px 0}.metrics>div{flex:1;min-width:120px}.metrics b{display:block;font-size:clamp(21px,3vw,31px);letter-spacing:-.04em;overflow-wrap:anywhere}
+.pos{color:#007763}.neg{color:#ab3c18}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:13px}
+label{font-size:13px;font-weight:600;display:block}input{display:block;width:100%;margin:5px 0;font-size:16px}summary{cursor:pointer;font-weight:650;margin:12px 0}details{margin-top:15px}
+.row{padding:12px 0;border-bottom:1px solid #e2eaf5;gap:6px}.row span:first-child{flex:1;min-width:135px}.row small{display:block}.step{padding:12px 14px;border-left:4px solid #2470cc;background:#f1f7ff;margin:10px 0}.step b{margin-right:10px}svg{width:100%;display:block}p{margin:12px 0}.line>select{flex:1;max-width:320px}.line>strong{font-size:17px}.line{margin:12px 0}
+@media(max-width:480px){.panel{padding:14px}.metrics b{font-size:22px}.grid{grid-template-columns:1fr 1fr}nav button{font-size:12px;padding:8px 6px}.row span{font-size:14px}nav{gap:4px}.line>select{max-width:100%;flex:auto}}
+</style>
+<main><header>AI ECONOMICS &nbsp; / &nbsp; 01 <span>SIMULATION · USD</span></header>
+<nav><button>Compare costs</button><button>Trace a request</button><button>Plan tests</button></nav>
+<section><h2>When does routing pay back?</h2>
+<div class="line"><select aria-label="Choose scenario" id="preset"></select><button id="reset">Reset inputs</button></div>
+<div id="core" class="grid"></div><div id="results" aria-live="polite"></div>
+<details><summary>Change the assumptions</summary><div id="params"></div></details>
+<details><summary>How the numbers work</summary>
+<p>A uses Medium throughout. B and C use Capable to plan. B uses Medium for every draft. C delegates routine drafts to Small. A missed complex case adds one small draft and another plan. A reserve replaces an unavailable Medium on eligible complex drafts. A retry adds a separate Medium call.</p>
+<p>One cycle includes one plan and one draft. Each call has the same token counts. Output tokens cost four times input tokens. Review and rejection rates apply per request. Operating support costs $200 / $300 / $300 per month before C’s extra upkeep. Evaluation costs $100 / $200 / $200 per release before C’s additional tests. Only C requires new construction here. The quality scores and expected service times are assumptions. Human waiting time is excluded.</p>
+<p>Monthly operating break-even divides incremental fixed expense by the variable saving per request. Payback is the first whole month that recovers setup. Projected totals use compounded volume and price changes. No discounting. The comparison keeps rejected work in spend. A failed quality or time check rules out a policy regardless of its cost.</p></details>
+</section>
+<section hidden><h2>Where does the plan change?</h2><select id="req" aria-label="Select request"></select><div id="trace"></div></section>
+<section hidden><h2>What needs another test?</h2><select id="change" aria-label="Select change"></select><div id="impact"></div><p class="note">Separate release exercise with an optional QA agent. Each affected pair gets 100 examples. Allow two workflow checks per impacted stage and three boundary checks per routed task. Labour assumes 30 seconds per check at $60 an hour. Replace these planning assumptions before budgeting.</p></section>
+<p class="note">Fictional portfolio · No live model calls · Settings stay in this page.</p></main>
+<script>
+/*ENGINE*/
+const data=/*DATA*/;
+const $=id=>document.getElementById(id), money=(n,d=0)=>n==null?'—':n.toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:d,maximumFractionDigits:d}),fmt=n=>n==null?'None':n.toLocaleString('en-US');
+const options=(id,keys,labels)=>$(id).innerHTML=keys.map((k,i)=>'<option value="'+k+'">'+(labels?.[i]||k)+'</option>').join('');
+const labels=['Medium throughout','Fixed specialists','Selective routing'];
+options('preset',Object.keys(presets),['Conversational · baseline','Analyst assisted','Triple volume','Half-price models','Three releases','Automated tests','More missed cases','Consistency below target','Extra reviews']);
+const groups=[
+['core',{volume:'Requests / month',routine:'Routine share %',releases:'Releases / month',months:'Months'}],
+['Demand and price',{pairs:'Cycles / request',input:'Input tokens / call',output:'Output tokens / call',small:'Small $ / 1M in',medium:'Medium $ / 1M in',capable:'Capable $ / 1M in',reserve:'Reserve $ / 1M in',price:'Price index %',growth:'Annual growth %',decline:'Annual price fall %'}],
+['Effort and exceptions',{miss:'Complex missed %',retry:'Retry %',fallback:'Reserve % of complex',review:'Review %',reviewCost:'$ / review',failed:'Unaccepted %',extraReview:'C extra review (pp)',route:'C routing $ / cycle',hourly:'$ / engineer hour',buildHours:'C setup hours',upkeep:'C extra $ / month',retest:'C extra $ / release',automation:'Test cost cut %'}],
+['Eligibility assumptions',{aScore:'A consistency %',bScore:'B consistency %',consistency:'C consistency %',floor:'Minimum score %',maxSeconds:'Max mean seconds'}]];
+for(const [g,ls] of groups){let html=Object.entries(ls).map(([k,l])=>'<label>'+l+'<input type="number" step="any" min="0" id="'+k+'"></label>').join('');
+if(g==='core')$('core').innerHTML=html;else $('params').insertAdjacentHTML('beforeend','<h3>'+g+'</h3><div class="grid">'+html+'</div>')}
+function reset(){for(const [k,v] of Object.entries({...base,...presets[$('preset').value]}))$(k).value=v;render()}
+function graph(r){
+ const vals=[-r.rows[2].setup,...r.curve],lo=Math.min(0,...vals),hi=Math.max(0,...vals),y=v=>132-108*(v-lo)/(hi-lo||1),x=i=>13+i*374/(vals.length-1),z=y(0);
+ const pts=vals.map((v,i)=>x(i)+','+y(v)).join(' '),color=r.net>=0?'#007763':'#ab3c18';
+ return '<svg viewBox="0 0 400 166" role="img" aria-label="Cumulative savings against fixed specialists, from '+money(vals[0])+' to '+money(r.net)+'"><path d="M13 '+z+'H387" stroke="#6b8198" stroke-dasharray="4 4"/><polyline points="'+pts+'" fill="none" stroke="'+color+'" stroke-width="3"/><g font-size="12" fill="#36536e"><text x="12" y="155">Build</text><text text-anchor="end" x="388" y="155">Month '+(vals.length-1)+'</text><text x="12" y="'+(z-6)+'">$0</text></g>'+[0,vals.length-1].map(i=>'<circle cx="'+x(i)+'" cy="'+y(vals[i])+'" r="5" fill="'+color+'"/>').join('')+'</svg>';
+}
+function metric(label,value,cls=''){return '<div><small>'+label+'</small><b class="'+cls+'">'+value+'</b></div>'}
+function render(){
+ let x=Object.fromEntries(Object.keys(base).map(k=>[k,$(k).valueAsNumber])),r;
+ try{r=simulate(x)}catch(e){$('results').textContent=e.message;return}
+ const [a,b,c]=r.rows,delta=b.first.monthly-c.first.monthly;
+ $('results').innerHTML='<div class="panel"><div class="line"><strong>C compared with B</strong><small>Includes '+money(c.setup)+' setup</small></div><div class="metrics">'+metric('Month 1 operating saving',money(delta),delta>=0?'pos':'neg')+metric('First payback',r.payback?'Month '+r.payback:'None')+metric(x.months+'-month net',money(r.net),r.net>=0?'pos':'neg')+'</div>'+graph(r)+'<p class="note">Monthly operating break-even · '+(r.threshold==null?'No unit saving':fmt(r.threshold)+' requests at starting prices')+'</p>'+(!c.eligible||!b.eligible?'<b class="neg">Cost illustration only. At least one policy fails a gate.</b>':'')+'</div><h3>Lowest eligible total · '+r.winner+'</h3>'+r.rows.map((p,i)=>'<div class="row"><span><b>'+p.id+' &nbsp; '+labels[i]+'</b><small class="'+(p.eligible?'':'neg')+'">'+(p.eligible?'Eligible':'Excluded')+' · '+p.score+'% · '+p.seconds.toFixed(2)+' s</small></span><span>'+money(p.first.monthly,2)+' / mo<small>'+money(p.perAccepted,5)+' per accepted answer</small></span></div>').join('')+'<p class="note">First month operating costs. Unit costs include setup over the full horizon. Acceptance assumption for each policy is '+(100-x.failed)+'%.</p>';
+}
+document.querySelectorAll('input').forEach(e=>e.oninput=render);$('preset').onchange=reset;$('reset').onclick=reset;reset();
+options('req',data.replays.map(r=>r.case),['Routine portfolio summary','Explain a variance','Hidden complexity','Primary unavailable','Reserve unavailable too','Missing cohort data']);
+function trace(){let r=data.replays[$('req').selectedIndex];$('trace').innerHTML='<div class="panel">'+r.events.map(([k,m,v])=>'<div class="step"><b>'+k+'</b>'+m+(v?' · '+money(v,3):'')+'</div>').join('')+'<strong>'+money(r.events.reduce((n,e)=>n+e[2],0),3)+' in model calls</strong><p>'+(r.answer||'No answer released. Send to a reviewer.')+'</p></div><p class="note">Python replay · Synthetic extracts and scripted decisions. Model charges only, before operational overhead.</p>'}
+$('req').onchange=trace;trace();
+options('change',Object.keys(data.releases),['Shared prompt changed','Medium upgraded','Add Small','Ranking rule changed','Add a reserve','Downstream dependency']);
+function impact(){let r=data.releases[$('change').value];$('impact').innerHTML='<div class="panel"><div class="metrics">'+metric('Component checks',r.component_runs)+metric('Other checks',r.integration_runs)+metric('Labour',money(r.labour_usd,2))+'</div><b>Pairs to requalify</b><p>'+(r.retest_pairs.map(x=>x.join(' / ')).join(' · ')||'No changed pairs. Replay affected workflows.')+'</p><b>Review through release</b><div class="step">'+r.workflow_scope.join(' → ')+'</div></div>'}
+$('change').onchange=impact;impact();
+let tabs=[...document.querySelectorAll('nav button')];tabs.forEach((btn,i)=>btn.onclick=()=>{tabs.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)));document.querySelectorAll('section').forEach((s,j)=>s.hidden=i!==j)});tabs[0].click()
+</script></html>

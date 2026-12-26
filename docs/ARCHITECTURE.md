@@ -142,3 +142,7 @@ python3 router.py
 
 - **RouteLLM** — <https://arxiv.org/abs/2406.18665> (prior work on learned LLM routing between stronger and weaker models; cited for context only, with no comparative evaluation).
 - **UCCI** — <https://arxiv.org/abs/2605.18796> (cited as related work; no claims of verified novelty, replication, or measured improvement).
+
+## Portfolio example
+
+Follow the planner, reserve and review paths in the [offline portfolio lab](../lab/README.md).

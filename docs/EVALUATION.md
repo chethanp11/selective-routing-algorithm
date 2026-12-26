@@ -88,3 +88,7 @@ for policy, outcomes in paired.items():
 ```
 
 Here both acceptance rates are `0.5` and evaluation coverage is `1.0`. Baseline cost per accepted outcome is `$0.04`, including the rejected case. Router cost per accepted outcome remains unknown because one failed attempt has unknown cost (cost coverage `2/3`). No savings comparison is justified. Record unroutable cases as unaccepted outcomes with no provider attempts; separately include any classifier or other billed calls in the attempt costs.
+
+## Portfolio example
+
+Compare cost per accepted answer and check payback in the [offline portfolio lab](../lab/README.md).

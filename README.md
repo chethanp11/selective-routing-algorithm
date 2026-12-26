@@ -4,6 +4,22 @@
 
 Imagine you change the prompt that writes a query. Which models could receive that prompt? Which reports depend on the result? Those two questions tell you how much work a release can create.
 
+## Try a card portfolio
+
+[The Cost of Choosing the Wrong Model](https://chethan-space.vercel.app/insights/when-is-a-second-model-worth-it) · [Evaluation walkthrough](https://www.youtube.com/watch?v=fV84oBQuaVo) · [Lab guide](lab/README.md)
+
+Open `lab/index.html` locally. Start with Conversation, switch to Extra review and compare the payback. Replay a summary, a variance explanation and a failed fallback. Then change the shared prompt and check the downstream scope. All examples are synthetic.
+
+To rebuild and check the portfolio example with Python 3.10+ and Node 18+ from the repository root, run
+
+```sh
+python3 -m lab.portfolio
+node lab/economics.cjs
+python3 -m lab.build
+python3 -m unittest lab.test_lab
+node --test lab/test.cjs
+```
+
 ## What routing adds to evaluation
 
 ![Four tasks and four models. Fixed routing supports four pairs, selective routing five and unrestricted routing sixteen.](docs/diagrams/comparison.svg)
@@ -52,7 +68,7 @@ python3 -m demo.build
 
 Open the file link it prints. Lower monthly coding requests from **100,000 to 10,000**. The recommendation switches to a fixed model because the savings no longer cover the extra cost. Reset, then choose **Model C upgraded** to see which tests need rerunning.
 
-[Preview the simulator](demo/preview.png) · [See the example calculations](docs/EVALUATION.md)
+[Inspect the simulator template](demo/template.html) · [See the example calculations](docs/EVALUATION.md)
 
 The simulator uses synthetic data. Your results will depend on your workload and evaluation costs.
 

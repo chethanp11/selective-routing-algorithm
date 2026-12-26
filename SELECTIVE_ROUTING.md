@@ -182,3 +182,7 @@ representative traffic and trusted task-level quality estimates. Missing or
 biased examples, stale evidence, correlated errors, variable output lengths and
 shared costs across tasks can change the real outcome. There is no automatic
 approval, live learning or claim of a global optimum.
+
+## Portfolio example
+
+Trace a shared prompt change through release in the [offline portfolio lab](lab/README.md).
