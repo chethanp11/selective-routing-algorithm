@@ -6,7 +6,9 @@ Imagine you change the prompt that writes a query. Which models could receive th
 
 ## Try a card portfolio
 
-[The Cost of Choosing the Wrong Model](https://chethan-space.vercel.app/insights/when-is-a-second-model-worth-it) · [Evaluation walkthrough](https://www.youtube.com/watch?v=fV84oBQuaVo) · [Lab guide](lab/README.md)
+[The Cost of Choosing the Wrong Model](https://chethan-space.vercel.app/insights/when-is-a-second-model-worth-it) · [Evaluation walkthrough](https://www.youtube.com/watch?v=fV84oBQuaVo)
+
+[Watch the cost comparison](https://www.youtube.com/watch?v=PkHlRWbKfAc) · [Replay a missed variance](https://www.youtube.com/watch?v=HVwal_nJEIg&t=56s) · [Lab guide](lab/README.md)
 
 Open `lab/index.html` locally. Start with Conversation, switch to Extra review and compare the payback. Replay a summary, a variance explanation and a failed fallback. Then change the shared prompt and check the downstream scope. All examples are synthetic.
 

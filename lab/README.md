@@ -4,6 +4,8 @@ Open [index.html](index.html) from a local copy. Try **Conversation**, **Extra r
 
 [Article and interactive lab](https://chethan-space.vercel.app/insights/when-is-a-second-model-worth-it) · [How assignments multiply](https://www.youtube.com/watch?v=fV84oBQuaVo&t=24s)
 
+[Watch the cost comparison](https://www.youtube.com/watch?v=PkHlRWbKfAc) · [Replay a missed variance](https://www.youtube.com/watch?v=HVwal_nJEIg&t=56s)
+
 ## Reproduce the example
 
 Python 3.10+ and Node.js 18+ with standard libraries suffice. Run from the repository root. No keys, network or model access required.
