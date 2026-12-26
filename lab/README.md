@@ -4,7 +4,7 @@ Open [index.html](index.html) from a local copy. Try **Conversation**, **Extra r
 
 [When Does Model Routing Become Economically Justified?](https://chethan-space.vercel.app/insights/when-is-a-second-model-worth-it) · [How assignments multiply](https://www.youtube.com/watch?v=fV84oBQuaVo&t=24s)
 
-[Watch the cost comparison](https://www.youtube.com/watch?v=PkHlRWbKfAc) · [Replay a missed variance](https://www.youtube.com/watch?v=HVwal_nJEIg&t=56s)
+[Watch the cost comparison](https://www.youtube.com/watch?v=PkHlRWbKfAc) · [How Does Model Routing Adapt as Tasks Get Harder?](https://www.youtube.com/watch?v=HVwal_nJEIg) · [See the missed requirement at 00:56](https://www.youtube.com/watch?v=HVwal_nJEIg&t=56s)
 
 ## Reproduce the example
 
